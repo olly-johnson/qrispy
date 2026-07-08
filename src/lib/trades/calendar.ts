@@ -1,12 +1,23 @@
 import { tradeHeadlinePnlValue } from "@/lib/trades/display";
 
 export type PnlCalendarTradeInput = {
+  href?: string;
   id: string;
   symbol: string;
   status: string;
   openedAt: string;
   realizedPnl: number | null;
   stopGroups: Array<{ stopUnrealizedPnl: number | null }>;
+  targetKind?: "group" | "trade";
+};
+
+export type PnlCalendarTradeEntry = {
+  href: string;
+  id: string;
+  pnl: number | null;
+  status: string;
+  symbol: string;
+  targetKind: "group" | "trade";
 };
 
 export type PnlCalendarDay = {
@@ -14,6 +25,7 @@ export type PnlCalendarDay = {
   dayOfMonth: number;
   inMonth: boolean;
   pnl: number | null;
+  trades: PnlCalendarTradeEntry[];
   tradeCount: number;
   unknownPnlTradeCount: number;
 };
@@ -46,11 +58,13 @@ export type PnlCalendar = {
   year: number;
   months: PnlCalendarMonthSummary[];
   days: Record<string, PnlCalendarDayBucket>;
+  selectedDay: string | null;
   selectedMonth: number;
 };
 
 export type PnlCalendarDayBucket = {
   pnl: number | null;
+  trades: PnlCalendarTradeEntry[];
   tradeCount: number;
   unknownPnlTradeCount: number;
   valuedTradeCount: number;
@@ -58,12 +72,14 @@ export type PnlCalendarDayBucket = {
 
 type PnlCalendarInput = {
   now?: Date;
+  selectedDay?: string;
   selectedMonth?: number;
   trades: PnlCalendarTradeInput[];
 };
 
 type DayBucket = {
   pnlTotal: number;
+  trades: PnlCalendarTradeEntry[];
   valuedTradeCount: number;
   tradeCount: number;
   unknownPnlTradeCount: number;
@@ -102,6 +118,7 @@ export function buildPnlCalendar(input: PnlCalendarInput): PnlCalendar {
       }),
     ),
     days: serializeBuckets(buckets),
+    selectedDay: validSelectedDay(input.selectedDay, year),
     selectedMonth: validMonth(input.selectedMonth) ?? currentMarketDate.month,
   };
 }
@@ -159,6 +176,7 @@ function buildDayBuckets(trades: PnlCalendarTradeInput[], year: number) {
 
     const bucket = buckets.get(openedDate.date) ?? {
       pnlTotal: 0,
+      trades: [],
       valuedTradeCount: 0,
       tradeCount: 0,
       unknownPnlTradeCount: 0,
@@ -166,6 +184,14 @@ function buildDayBuckets(trades: PnlCalendarTradeInput[], year: number) {
     const pnl = tradeHeadlinePnlValue(trade);
 
     bucket.tradeCount += 1;
+    bucket.trades.push({
+      href: trade.href ?? `/trades/${trade.id}`,
+      id: trade.id,
+      pnl,
+      status: trade.status,
+      symbol: trade.symbol,
+      targetKind: trade.targetKind ?? "trade",
+    });
     if (pnl == null) {
       bucket.unknownPnlTradeCount += 1;
     } else {
@@ -185,6 +211,7 @@ function serializeBuckets(buckets: Map<string, DayBucket>) {
       date,
       {
         pnl: bucketPnl(bucket),
+        trades: bucket.trades,
         tradeCount: bucket.tradeCount,
         unknownPnlTradeCount: bucket.unknownPnlTradeCount,
         valuedTradeCount: bucket.valuedTradeCount,
@@ -199,6 +226,7 @@ function deserializeBuckets(days: Record<string, PnlCalendarDayBucket>) {
       date,
       {
         pnlTotal: day.pnl ?? 0,
+        trades: day.trades,
         tradeCount: day.tradeCount,
         unknownPnlTradeCount: day.unknownPnlTradeCount,
         valuedTradeCount: day.valuedTradeCount,
@@ -299,6 +327,7 @@ function buildDayCell(input: {
       dayOfMonth: input.dayOfMonth,
       inMonth: input.inMonth,
       pnl: input.inMonth ? 0 : null,
+      trades: [],
       tradeCount: 0,
       unknownPnlTradeCount: 0,
     };
@@ -309,6 +338,7 @@ function buildDayCell(input: {
     dayOfMonth: input.dayOfMonth,
     inMonth: input.inMonth,
     pnl: bucketPnl(bucket),
+    trades: bucket.trades,
     tradeCount: bucket.tradeCount,
     unknownPnlTradeCount: bucket.unknownPnlTradeCount,
   };
@@ -390,6 +420,18 @@ function validMonth(month: number | undefined) {
   }
 
   return month;
+}
+
+function validSelectedDay(value: string | undefined, year: number) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+
+  if (!value.startsWith(`${year}-`)) {
+    return null;
+  }
+
+  return value;
 }
 
 function utcDateString(date: Date) {

@@ -186,6 +186,32 @@ type PnlCalendarClient = {
       };
     };
   };
+  from(table: "trade_review_groups"): {
+    select(columns: "*"): {
+      eq(column: "user_id", value: string): {
+        order(
+          column: "created_at",
+          options: { ascending: boolean },
+        ): Promise<{
+          data: Record<string, unknown>[] | null;
+          error: unknown;
+        }>;
+      };
+    };
+  };
+  from(table: "trade_review_group_members"): {
+    select(columns: "*"): {
+      eq(column: "user_id", value: string): {
+        order(
+          column: "created_at",
+          options: { ascending: boolean },
+        ): Promise<{
+          data: Record<string, unknown>[] | null;
+          error: unknown;
+        }>;
+      };
+    };
+  };
 };
 
 type TradeFillClient = {
@@ -513,7 +539,12 @@ export async function getTradeHistory(
 
 export async function getPnlCalendarData(
   userId: string,
-  options: { client?: unknown; now?: Date; selectedMonth?: number } = {},
+  options: {
+    client?: unknown;
+    now?: Date;
+    selectedDay?: string;
+    selectedMonth?: number;
+  } = {},
 ): Promise<PnlCalendar> {
   const now = options.now ?? new Date();
   const year = marketYear(now);
@@ -524,24 +555,44 @@ export async function getPnlCalendarData(
   if (!supabase) {
     return buildPnlCalendar({
       now,
+      selectedDay: options.selectedDay,
       selectedMonth: options.selectedMonth,
       trades: [],
     });
   }
 
-  const tradesResult = await supabase
-    .from("trades")
-    .select("*")
-    .eq("user_id", userId)
-    .gte("opened_at", `${year}-01-01T00:00:00.000Z`)
-    .lt("opened_at", `${year + 1}-01-01T00:00:00.000Z`)
-    .order("opened_at", { ascending: true });
+  const [tradesResult, groupsResult, membersResult] = await Promise.all([
+    supabase
+      .from("trades")
+      .select("*")
+      .eq("user_id", userId)
+      .gte("opened_at", `${year}-01-01T00:00:00.000Z`)
+      .lt("opened_at", `${year + 1}-01-01T00:00:00.000Z`)
+      .order("opened_at", { ascending: true }),
+    supabase
+      .from("trade_review_groups")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("trade_review_group_members")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
+  ]);
 
-  if (tradesResult.error) {
-    throw tradesResult.error;
+  for (const result of [tradesResult, groupsResult, membersResult]) {
+    if (result.error) {
+      throw result.error;
+    }
   }
 
   const rows = tradesResult.data ?? [];
+  const groupTargetsByReconstructionKey = buildCalendarGroupTargets({
+    groups: (groupsResult.data ?? []).map(mapTradeReviewGroup),
+    members: (membersResult.data ?? []).map(mapTradeReviewGroupMember),
+    trades: rows.map(mapReviewableTrade),
+  });
   const openTradeIds = rows
     .filter((row) => String(row.status) === "OPEN")
     .map((row) => String(row.id));
@@ -565,20 +616,60 @@ export async function getPnlCalendarData(
 
   return buildPnlCalendar({
     now,
+    selectedDay: options.selectedDay,
     selectedMonth: options.selectedMonth,
     trades: rows.map((row): PnlCalendarTradeInput => {
       const id = String(row.id);
+      const target = groupTargetsByReconstructionKey.get(
+        String(row.reconstruction_key ?? ""),
+      );
 
       return {
+        href: target?.href ?? `/trades/${id}`,
         id,
         symbol: String(row.symbol),
         status: String(row.status),
         openedAt: String(row.opened_at),
         realizedPnl: numberOrNull(row.realized_pnl),
         stopGroups: stopGroupsByTradeId.get(id) ?? [],
+        targetKind: target?.kind ?? "trade",
       };
     }),
   });
+}
+
+function buildCalendarGroupTargets(input: {
+  groups: TradeReviewGroupSource[];
+  members: TradeReviewGroupMemberSource[];
+  trades: ReviewableTrade[];
+}) {
+  const targets = new Map<string, { href: string; kind: "group" }>();
+  const tradesByReconstructionKey = new Map(
+    input.trades.map((trade) => [trade.reconstructionKey, trade]),
+  );
+
+  for (const group of input.groups) {
+    const activeMembers = input.members
+      .filter((member) => member.groupId === group.id)
+      .filter((member) => {
+        const trade = tradesByReconstructionKey.get(member.reconstructionKey);
+
+        return trade?.status === "CLOSED";
+      });
+
+    if (activeMembers.length < 2) {
+      continue;
+    }
+
+    for (const member of activeMembers) {
+      targets.set(member.reconstructionKey, {
+        href: `/trades/groups/${group.id}`,
+        kind: "group",
+      });
+    }
+  }
+
+  return targets;
 }
 
 export async function getTradeDetail(

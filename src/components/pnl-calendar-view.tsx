@@ -6,6 +6,7 @@ import {
   type PnlCalendar,
   type PnlCalendarDay,
   type PnlCalendarMonthSummary,
+  type PnlCalendarTradeEntry,
   type PnlCalendarWeekTotal,
 } from "@/lib/trades/calendar";
 
@@ -13,6 +14,7 @@ const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function PnlCalendarView({ calendar }: { calendar: PnlCalendar }) {
   const month = selectedCalendarMonth(calendar);
+  const selectedDay = selectedMonthDay(calendar.selectedDay, month.weeks);
 
   return (
     <div>
@@ -72,13 +74,19 @@ export function PnlCalendarView({ calendar }: { calendar: PnlCalendar }) {
                 key={week.total.label}
               >
                 {week.days.map((day) => (
-                  <DayCell day={day} key={day.date} />
+                  <DayCell
+                    day={day}
+                    key={day.date}
+                    monthNumber={month.month}
+                    selected={day.date === calendar.selectedDay}
+                  />
                 ))}
                 <WeekTotalCell total={week.total} />
               </div>
             ))}
           </div>
         </div>
+        {selectedDay ? <SelectedDayTrades day={selectedDay} /> : null}
       </section>
     </div>
   );
@@ -114,18 +122,27 @@ function MonthTile({
   );
 }
 
-function DayCell({ day }: { day: PnlCalendarDay }) {
+function DayCell({
+  day,
+  monthNumber,
+  selected,
+}: {
+  day: PnlCalendarDay;
+  monthNumber: number;
+  selected: boolean;
+}) {
   const ariaLabel = `${day.date} P&L ${formatMoney(day.pnl)}, ${day.tradeCount} ${
     day.tradeCount === 1 ? "trade" : "trades"
   }`;
-
-  return (
-    <div
-      aria-label={ariaLabel}
-      className={`min-h-32 border-r border-white/10 p-3 ${
-        day.inMonth ? "bg-white/[0.025]" : "bg-black/20 text-zinc-700"
-      }`}
-    >
+  const className = `block min-h-32 border-r border-white/10 p-3 transition ${
+    day.inMonth
+      ? selected
+        ? "bg-cyan-300/[0.08] outline outline-1 -outline-offset-1 outline-cyan-300/50"
+        : "bg-white/[0.025] hover:bg-white/[0.055]"
+      : "bg-black/20 text-zinc-700"
+  }`;
+  const content = (
+    <>
       <div className="font-mono text-lg font-semibold">{day.dayOfMonth}</div>
       {day.inMonth ? (
         <div className="mt-6">
@@ -137,7 +154,73 @@ function DayCell({ day }: { day: PnlCalendarDay }) {
           </div>
         </div>
       ) : null}
+    </>
+  );
+
+  if (!day.inMonth) {
+    return (
+      <div aria-label={ariaLabel} className={className}>
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <Link
+      aria-current={selected ? "date" : undefined}
+      aria-label={ariaLabel}
+      className={className}
+      href={`/calendar?month=${monthNumber}&day=${day.date}`}
+    >
+      {content}
+    </Link>
+  );
+}
+
+function SelectedDayTrades({ day }: { day: PnlCalendarDay }) {
+  return (
+    <div className="mt-4 rounded-md border border-white/10 bg-white/[0.035]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+        <div>
+          <h3 className="font-semibold text-zinc-100">Trades on {formatDayLabel(day.date)}</h3>
+          <div className="mt-1 text-sm text-zinc-500">
+            {day.tradeCount} {day.tradeCount === 1 ? "trade" : "trades"}
+          </div>
+        </div>
+        <div className={`font-mono text-base font-semibold ${pnlClass(day.pnl)}`}>
+          {formatMoney(day.pnl)}
+        </div>
+      </div>
+      {day.trades.length > 0 ? (
+        <div className="divide-y divide-white/10">
+          {day.trades.map((trade) => (
+            <SelectedDayTradeLink key={trade.id} trade={trade} />
+          ))}
+        </div>
+      ) : (
+        <div className="px-4 py-5 text-sm text-zinc-500">No trades opened on this date.</div>
+      )}
     </div>
+  );
+}
+
+function SelectedDayTradeLink({ trade }: { trade: PnlCalendarTradeEntry }) {
+  return (
+    <Link
+      className="grid gap-2 px-4 py-3 transition hover:bg-white/[0.045] sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center"
+      href={trade.href}
+    >
+      <div>
+        <div className="font-semibold text-zinc-100">{trade.symbol}</div>
+        <div className="mt-1 text-xs uppercase tracking-[0.12em] text-zinc-500">
+          {trade.targetKind === "group" ? "Campaign" : "Trade"} - {trade.status}
+        </div>
+      </div>
+      <div className="text-sm text-zinc-500">{trade.status === "OPEN" ? "Stop P&L" : "P&L"}</div>
+      <div className={`font-mono text-sm font-semibold ${pnlClass(trade.pnl)}`}>
+        {formatMoney(trade.pnl)}
+      </div>
+    </Link>
   );
 }
 
@@ -171,4 +254,29 @@ function pnlClass(value: number | null) {
   }
 
   return value > 0 ? "text-emerald-300" : "text-rose-300";
+}
+
+function selectedMonthDay(
+  selectedDay: string | null,
+  weeks: Array<{ days: PnlCalendarDay[] }>,
+) {
+  if (!selectedDay) {
+    return null;
+  }
+
+  return (
+    weeks
+      .flatMap((week) => week.days)
+      .find((day) => day.inMonth && day.date === selectedDay) ?? null
+  );
+}
+
+function formatDayLabel(value: string) {
+  const date = new Date(`${value}T00:00:00.000Z`);
+
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
 }

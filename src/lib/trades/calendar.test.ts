@@ -125,4 +125,54 @@ describe("buildPnlCalendar", () => {
       tradeCount: 2,
     });
   });
+
+  it("keeps separate trade entries for the selected day", () => {
+    const calendar = buildPnlCalendar({
+      now: new Date("2026-07-08T12:00:00.000Z"),
+      selectedDay: "2026-04-06",
+      trades: [
+        {
+          href: "/trades/groups/group-1",
+          id: "car-long",
+          symbol: "CAR",
+          status: "CLOSED",
+          openedAt: "2026-04-06T14:30:00.000Z",
+          realizedPnl: 25,
+          stopGroups: [],
+          targetKind: "group",
+        },
+        {
+          href: "/trades/groups/group-1",
+          id: "car-short",
+          symbol: "CAR",
+          status: "CLOSED",
+          openedAt: "2026-04-06T15:30:00.000Z",
+          realizedPnl: -10,
+          stopGroups: [],
+          targetKind: "group",
+        },
+      ],
+    });
+    const day = selectedCalendarMonth(calendar, 4).weeks[1].days[1];
+
+    expect(calendar.selectedDay).toBe("2026-04-06");
+    expect(day.trades).toEqual([
+      {
+        href: "/trades/groups/group-1",
+        id: "car-long",
+        pnl: 25,
+        status: "CLOSED",
+        symbol: "CAR",
+        targetKind: "group",
+      },
+      {
+        href: "/trades/groups/group-1",
+        id: "car-short",
+        pnl: -10,
+        status: "CLOSED",
+        symbol: "CAR",
+        targetKind: "group",
+      },
+    ]);
+  });
 });

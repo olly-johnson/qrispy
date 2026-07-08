@@ -43,4 +43,55 @@ describe("PnlCalendarView", () => {
     expect(html).toContain("2 trades");
     expect(html).toContain("aria-label=\"2026-04-01 P&amp;L $167, 1 trade\"");
   });
+
+  it("renders selected day trades as separate links", () => {
+    const calendar = buildPnlCalendar({
+      now: new Date("2026-07-08T12:00:00.000Z"),
+      selectedDay: "2026-04-06",
+      selectedMonth: 4,
+      trades: [
+        {
+          href: "/trades/open-april",
+          id: "open-april",
+          symbol: "NVDA",
+          status: "OPEN",
+          openedAt: "2026-04-06T14:30:00.000Z",
+          realizedPnl: null,
+          stopGroups: [{ stopUnrealizedPnl: -15 }],
+        },
+        {
+          href: "/trades/groups/group-1",
+          id: "grouped-car-long",
+          symbol: "CAR",
+          status: "CLOSED",
+          openedAt: "2026-04-06T14:30:00.000Z",
+          realizedPnl: 20,
+          stopGroups: [],
+          targetKind: "group",
+        },
+        {
+          href: "/trades/groups/group-1",
+          id: "grouped-car-short",
+          symbol: "CAR",
+          status: "CLOSED",
+          openedAt: "2026-04-06T15:30:00.000Z",
+          realizedPnl: 30,
+          stopGroups: [],
+          targetKind: "group",
+        },
+      ],
+    });
+
+    const html = renderToStaticMarkup(<PnlCalendarView calendar={calendar} />);
+
+    expect(html).toContain('href="/calendar?month=4&amp;day=2026-04-06"');
+    expect(html).toContain('aria-current="date"');
+    expect(html).toContain("Trades on 6 Apr");
+    expect(html).toContain('href="/trades/open-april"');
+    expect(html).toContain("NVDA");
+    expect(html).toContain("Stop P&amp;L");
+    expect(html.match(/href="\/trades\/groups\/group-1"/g)).toHaveLength(2);
+    expect(html.match(/CAR/g)).toHaveLength(2);
+    expect(html).toContain("Campaign");
+  });
 });

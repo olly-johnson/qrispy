@@ -475,6 +475,7 @@ describe("getPnlCalendarData", () => {
       data: [
         {
           id: "closed-april",
+          reconstruction_key: "amd-key",
           symbol: "AMD",
           direction: "LONG",
           status: "CLOSED",
@@ -489,6 +490,7 @@ describe("getPnlCalendarData", () => {
         },
         {
           id: "open-april",
+          reconstruction_key: "nvda-key",
           symbol: "NVDA",
           direction: "LONG",
           status: "OPEN",
@@ -500,6 +502,36 @@ describe("getPnlCalendarData", () => {
           avg_exit_price: null,
           realized_pnl: null,
           total_fees: 0,
+        },
+        {
+          id: "grouped-car-long",
+          reconstruction_key: "car-long-key",
+          symbol: "CAR",
+          direction: "LONG",
+          status: "CLOSED",
+          opened_at: "2026-04-06T14:30:00.000Z",
+          closed_at: "2026-04-06T16:30:00.000Z",
+          entry_quantity: 10,
+          max_abs_quantity: 10,
+          avg_entry_price: 10,
+          avg_exit_price: 11,
+          realized_pnl: 20,
+          total_fees: 1,
+        },
+        {
+          id: "grouped-car-short",
+          reconstruction_key: "car-short-key",
+          symbol: "CAR",
+          direction: "SHORT",
+          status: "CLOSED",
+          opened_at: "2026-04-06T15:30:00.000Z",
+          closed_at: "2026-04-06T18:30:00.000Z",
+          entry_quantity: 10,
+          max_abs_quantity: 10,
+          avg_entry_price: 11,
+          avg_exit_price: 10,
+          realized_pnl: 30,
+          total_fees: 1,
         },
       ],
       error: null,
@@ -528,12 +560,41 @@ describe("getPnlCalendarData", () => {
     const stopsIn = vi.fn(() => ({ order: stopsOrder }));
     const stopsEq = vi.fn(() => ({ in: stopsIn }));
     const stopsSelect = vi.fn(() => ({ eq: stopsEq }));
+    const groupsOrder = vi.fn().mockResolvedValue({
+      data: [
+        {
+          id: "group-1",
+          custom_name: null,
+          symbol: "CAR",
+          created_at: "2026-04-07T12:00:00.000Z",
+          updated_at: "2026-04-07T12:00:00.000Z",
+        },
+      ],
+      error: null,
+    });
+    const groupsEq = vi.fn(() => ({ order: groupsOrder }));
+    const groupsSelect = vi.fn(() => ({ eq: groupsEq }));
+    const membersOrder = vi.fn().mockResolvedValue({
+      data: [
+        { group_id: "group-1", reconstruction_key: "car-long-key" },
+        { group_id: "group-1", reconstruction_key: "car-short-key" },
+      ],
+      error: null,
+    });
+    const membersEq = vi.fn(() => ({ order: membersOrder }));
+    const membersSelect = vi.fn(() => ({ eq: membersEq }));
     const from = vi.fn((table: string) => {
       if (table === "trades") {
         return { select: tradesSelect };
       }
       if (table === "trade_stop_groups") {
         return { select: stopsSelect };
+      }
+      if (table === "trade_review_groups") {
+        return { select: groupsSelect };
+      }
+      if (table === "trade_review_group_members") {
+        return { select: membersSelect };
       }
 
       throw new Error(`Unexpected table ${table}`);
@@ -547,20 +608,48 @@ describe("getPnlCalendarData", () => {
 
     expect(april).toMatchObject({
       month: 4,
-      pnl: 135,
-      tradeCount: 2,
+      pnl: 185,
+      tradeCount: 4,
       unknownPnlTradeCount: 0,
     });
     expect(calendar.days["2026-04-06"]).toMatchObject({
-      pnl: -15,
-      tradeCount: 1,
+      pnl: 35,
+      tradeCount: 3,
     });
+    expect(calendar.days["2026-04-06"].trades).toEqual([
+      {
+        href: "/trades/open-april",
+        id: "open-april",
+        pnl: -15,
+        status: "OPEN",
+        symbol: "NVDA",
+        targetKind: "trade",
+      },
+      {
+        href: "/trades/groups/group-1",
+        id: "grouped-car-long",
+        pnl: 20,
+        status: "CLOSED",
+        symbol: "CAR",
+        targetKind: "group",
+      },
+      {
+        href: "/trades/groups/group-1",
+        id: "grouped-car-short",
+        pnl: 30,
+        status: "CLOSED",
+        symbol: "CAR",
+        targetKind: "group",
+      },
+    ]);
     expect(from).toHaveBeenCalledWith("trades");
     expect(tradesSelect).toHaveBeenCalledWith("*");
     expect(tradesEq).toHaveBeenCalledWith("user_id", "user-1");
     expect(tradesGte).toHaveBeenCalledWith("opened_at", "2026-01-01T00:00:00.000Z");
     expect(tradesLt).toHaveBeenCalledWith("opened_at", "2027-01-01T00:00:00.000Z");
     expect(stopsIn).toHaveBeenCalledWith("trade_id", ["open-april"]);
+    expect(from).toHaveBeenCalledWith("trade_review_groups");
+    expect(from).toHaveBeenCalledWith("trade_review_group_members");
   });
 });
 
