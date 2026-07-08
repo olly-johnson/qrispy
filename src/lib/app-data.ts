@@ -17,6 +17,11 @@ import {
   type TradeReviewGroupMemberSource,
   type TradeReviewGroupSource,
 } from "@/lib/trade-review-groups";
+import {
+  buildPnlCalendar,
+  type PnlCalendar,
+  type PnlCalendarTradeInput,
+} from "@/lib/trades/calendar";
 import { reconstructTrades } from "@/lib/trades/reconstruct";
 import type { CanonicalFill } from "@/lib/trades/types";
 
@@ -143,6 +148,41 @@ type TradeHistoryClient = {
           data: Record<string, unknown>[] | null;
           error: unknown;
         }>;
+      };
+    };
+  };
+};
+
+type PnlCalendarClient = {
+  from(table: "trades"): {
+    select(columns: "*"): {
+      eq(column: "user_id", value: string): {
+        gte(column: "opened_at", value: string): {
+          lt(column: "opened_at", value: string): {
+            order(
+              column: "opened_at",
+              options: { ascending: boolean },
+            ): Promise<{
+              data: Record<string, unknown>[] | null;
+              error: unknown;
+            }>;
+          };
+        };
+      };
+    };
+  };
+  from(table: "trade_stop_groups"): {
+    select(columns: "*"): {
+      eq(column: "user_id", value: string): {
+        in(column: "trade_id", values: string[]): {
+          order(
+            column: "entry_date",
+            options: { ascending: boolean },
+          ): Promise<{
+            data: Record<string, unknown>[] | null;
+            error: unknown;
+          }>;
+        };
       };
     };
   };
@@ -468,6 +508,76 @@ export async function getTradeHistory(
       .map(mapReviewableTrade),
     groups: (groupsResult.data ?? []).map(mapTradeReviewGroup),
     members: (membersResult.data ?? []).map(mapTradeReviewGroupMember),
+  });
+}
+
+export async function getPnlCalendarData(
+  userId: string,
+  options: { client?: unknown; now?: Date; selectedMonth?: number } = {},
+): Promise<PnlCalendar> {
+  const now = options.now ?? new Date();
+  const year = marketYear(now);
+  const supabase =
+    (options.client as PnlCalendarClient | undefined) ??
+    ((await createSupabaseServerClient()) as PnlCalendarClient | null);
+
+  if (!supabase) {
+    return buildPnlCalendar({
+      now,
+      selectedMonth: options.selectedMonth,
+      trades: [],
+    });
+  }
+
+  const tradesResult = await supabase
+    .from("trades")
+    .select("*")
+    .eq("user_id", userId)
+    .gte("opened_at", `${year}-01-01T00:00:00.000Z`)
+    .lt("opened_at", `${year + 1}-01-01T00:00:00.000Z`)
+    .order("opened_at", { ascending: true });
+
+  if (tradesResult.error) {
+    throw tradesResult.error;
+  }
+
+  const rows = tradesResult.data ?? [];
+  const openTradeIds = rows
+    .filter((row) => String(row.status) === "OPEN")
+    .map((row) => String(row.id));
+  const stopGroups =
+    openTradeIds.length > 0
+      ? await loadStopGroupRows({
+          client: supabase,
+          userId,
+          tradeIds: openTradeIds,
+        })
+      : [];
+  const stopGroupsByTradeId = new Map<string, Array<{ stopUnrealizedPnl: number | null }>>();
+
+  for (const row of stopGroups) {
+    const stopGroup = mapPersistedStopGroupForPosition(row);
+    const groups = stopGroupsByTradeId.get(stopGroup.tradeId) ?? [];
+
+    groups.push({ stopUnrealizedPnl: stopGroup.stopUnrealizedPnl });
+    stopGroupsByTradeId.set(stopGroup.tradeId, groups);
+  }
+
+  return buildPnlCalendar({
+    now,
+    selectedMonth: options.selectedMonth,
+    trades: rows.map((row): PnlCalendarTradeInput => {
+      const id = String(row.id);
+
+      return {
+        id,
+        symbol: String(row.symbol),
+        status: String(row.status),
+        openedAt: String(row.opened_at),
+        realizedPnl: numberOrNull(row.realized_pnl),
+        stopGroups: stopGroupsByTradeId.get(id) ?? [],
+      };
+    }),
   });
 }
 
@@ -1243,6 +1353,15 @@ function tomorrowUtc(now: Date) {
   return new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
   ).toISOString();
+}
+
+function marketYear(now: Date) {
+  const year = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+  }).format(now);
+
+  return Number(year);
 }
 
 function overlapsTradeHistoryWindow(row: Record<string, unknown>) {

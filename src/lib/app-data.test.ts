@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   attachPositionStopGroups,
   getDashboardData,
+  getPnlCalendarData,
   getTradeDetail,
   getTradeHistory,
   getTradeReviewGroupDetail,
@@ -465,6 +466,101 @@ describe("getDashboardData", () => {
     expect(data.expectancy.last30.tradeCount).toBe(2);
     expect(from).not.toHaveBeenCalledWith("trade_review_groups");
     expect(from).not.toHaveBeenCalledWith("trade_review_group_members");
+  });
+});
+
+describe("getPnlCalendarData", () => {
+  it("loads current-year trades with open stop-loss P&L for the calendar", async () => {
+    const tradesOrder = vi.fn().mockResolvedValue({
+      data: [
+        {
+          id: "closed-april",
+          symbol: "AMD",
+          direction: "LONG",
+          status: "CLOSED",
+          opened_at: "2026-04-02T14:30:00.000Z",
+          closed_at: "2026-04-02T18:30:00.000Z",
+          entry_quantity: 10,
+          max_abs_quantity: 10,
+          avg_entry_price: 10,
+          avg_exit_price: 12,
+          realized_pnl: 150,
+          total_fees: 1,
+        },
+        {
+          id: "open-april",
+          symbol: "NVDA",
+          direction: "LONG",
+          status: "OPEN",
+          opened_at: "2026-04-06T14:30:00.000Z",
+          closed_at: null,
+          entry_quantity: 4,
+          max_abs_quantity: 4,
+          avg_entry_price: 102,
+          avg_exit_price: null,
+          realized_pnl: null,
+          total_fees: 0,
+        },
+      ],
+      error: null,
+    });
+    const tradesLt = vi.fn(() => ({ order: tradesOrder }));
+    const tradesGte = vi.fn(() => ({ lt: tradesLt }));
+    const tradesEq = vi.fn(() => ({ gte: tradesGte }));
+    const tradesSelect = vi.fn(() => ({ eq: tradesEq }));
+
+    const stopsOrder = vi.fn().mockResolvedValue({
+      data: [
+        {
+          id: "stop-1",
+          trade_id: "open-april",
+          account_id: "account-1",
+          symbol: "NVDA",
+          direction: "LONG",
+          entry_date: "2026-04-06",
+          quantity: 4,
+          avg_entry_price: 102,
+          stop_loss_price: 98.25,
+        },
+      ],
+      error: null,
+    });
+    const stopsIn = vi.fn(() => ({ order: stopsOrder }));
+    const stopsEq = vi.fn(() => ({ in: stopsIn }));
+    const stopsSelect = vi.fn(() => ({ eq: stopsEq }));
+    const from = vi.fn((table: string) => {
+      if (table === "trades") {
+        return { select: tradesSelect };
+      }
+      if (table === "trade_stop_groups") {
+        return { select: stopsSelect };
+      }
+
+      throw new Error(`Unexpected table ${table}`);
+    });
+    vi.mocked(createSupabaseServerClient).mockResolvedValue({ from } as never);
+
+    const calendar = await getPnlCalendarData("user-1", {
+      now: new Date("2026-07-08T12:00:00.000Z"),
+    });
+    const april = calendar.months[3];
+
+    expect(april).toMatchObject({
+      month: 4,
+      pnl: 135,
+      tradeCount: 2,
+      unknownPnlTradeCount: 0,
+    });
+    expect(calendar.days["2026-04-06"]).toMatchObject({
+      pnl: -15,
+      tradeCount: 1,
+    });
+    expect(from).toHaveBeenCalledWith("trades");
+    expect(tradesSelect).toHaveBeenCalledWith("*");
+    expect(tradesEq).toHaveBeenCalledWith("user_id", "user-1");
+    expect(tradesGte).toHaveBeenCalledWith("opened_at", "2026-01-01T00:00:00.000Z");
+    expect(tradesLt).toHaveBeenCalledWith("opened_at", "2027-01-01T00:00:00.000Z");
+    expect(stopsIn).toHaveBeenCalledWith("trade_id", ["open-april"]);
   });
 });
 
