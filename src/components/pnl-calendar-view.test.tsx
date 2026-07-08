@@ -94,4 +94,34 @@ describe("PnlCalendarView", () => {
     expect(html.match(/CAR/g)).toHaveLength(2);
     expect(html).toContain("Campaign");
   });
+
+  it("renders compact breadth indicators in day cells and selected day details", () => {
+    const calendar = buildPnlCalendar({
+      breadthRows: [
+        {
+          date: "2026-04-06",
+          down13In34Days: 90,
+          down4Percent: 12,
+          ratio5Day: 1.7,
+          up13In34Days: 180,
+          up4Percent: 36,
+        },
+      ],
+      now: new Date("2026-07-08T12:00:00.000Z"),
+      selectedDay: "2026-04-06",
+      selectedMonth: 4,
+      trades: [],
+    });
+
+    const html = renderToStaticMarkup(<PnlCalendarView calendar={calendar} />);
+
+    expect(html).toContain("4% 36/12");
+    expect(html).toContain("13% 180/90");
+    expect(html).toContain("5d 1.70");
+    expect(html).toContain("Breadth");
+    expect(html).toContain("4% up/down");
+    expect(html).toContain("13% in 34 days");
+    expect(html).toContain("5 day ratio");
+    expect(html).toContain("1.70:1");
+  });
 });

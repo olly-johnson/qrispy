@@ -12,7 +12,10 @@ import {
   mapLatestPositions,
 } from "@/lib/app-data";
 import { getTradeReviewGroupCharts } from "@/lib/market-data/trade-charts";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+} from "@/lib/supabase/server";
 
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseAdminClient: vi.fn(() => null),
@@ -600,6 +603,32 @@ describe("getPnlCalendarData", () => {
       throw new Error(`Unexpected table ${table}`);
     });
     vi.mocked(createSupabaseServerClient).mockResolvedValue({ from } as never);
+    const breadthOrder = vi.fn().mockResolvedValue({
+      data: [
+        {
+          date: "2026-04-06",
+          down_13_in_34_days: 90,
+          down_4_percent: 12,
+          ratio_5_day: 1.7,
+          up_13_in_34_days: 180,
+          up_4_percent: 36,
+        },
+      ],
+      error: null,
+    });
+    const breadthLte = vi.fn(() => ({ order: breadthOrder }));
+    const breadthGte = vi.fn(() => ({ lte: breadthLte }));
+    const breadthSelect = vi.fn(() => ({ gte: breadthGte }));
+    const breadthFrom = vi.fn((table: string) => {
+      if (table === "stockbee_breadth_rows") {
+        return { select: breadthSelect };
+      }
+
+      throw new Error(`Unexpected admin table ${table}`);
+    });
+    vi.mocked(createSupabaseAdminClient).mockReturnValueOnce({
+      from: breadthFrom,
+    } as never);
 
     const calendar = await getPnlCalendarData("user-1", {
       now: new Date("2026-07-08T12:00:00.000Z"),
@@ -642,6 +671,14 @@ describe("getPnlCalendarData", () => {
         targetKind: "group",
       },
     ]);
+    expect(calendar.days["2026-04-06"].breadth).toEqual({
+      date: "2026-04-06",
+      down13In34Days: 90,
+      down4Percent: 12,
+      ratio5Day: 1.7,
+      up13In34Days: 180,
+      up4Percent: 36,
+    });
     expect(from).toHaveBeenCalledWith("trades");
     expect(tradesSelect).toHaveBeenCalledWith("*");
     expect(tradesEq).toHaveBeenCalledWith("user_id", "user-1");
@@ -650,6 +687,12 @@ describe("getPnlCalendarData", () => {
     expect(stopsIn).toHaveBeenCalledWith("trade_id", ["open-april"]);
     expect(from).toHaveBeenCalledWith("trade_review_groups");
     expect(from).toHaveBeenCalledWith("trade_review_group_members");
+    expect(breadthFrom).toHaveBeenCalledWith("stockbee_breadth_rows");
+    expect(breadthSelect).toHaveBeenCalledWith(
+      "date,up_4_percent,down_4_percent,up_13_in_34_days,down_13_in_34_days,ratio_5_day",
+    );
+    expect(breadthGte).toHaveBeenCalledWith("date", "2026-01-01");
+    expect(breadthLte).toHaveBeenCalledWith("date", "2026-12-31");
   });
 });
 

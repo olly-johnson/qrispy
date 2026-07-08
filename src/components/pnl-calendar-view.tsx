@@ -4,6 +4,7 @@ import { formatMoney } from "@/components/format";
 import {
   selectedCalendarMonth,
   type PnlCalendar,
+  type PnlCalendarBreadth,
   type PnlCalendarDay,
   type PnlCalendarMonthSummary,
   type PnlCalendarTradeEntry,
@@ -152,6 +153,7 @@ function DayCell({
           <div className="mt-1 text-sm text-zinc-400">
             {day.tradeCount} {day.tradeCount === 1 ? "trade" : "trades"}
           </div>
+          {day.breadth ? <DayBreadthMini breadth={day.breadth} /> : null}
         </div>
       ) : null}
     </>
@@ -191,6 +193,7 @@ function SelectedDayTrades({ day }: { day: PnlCalendarDay }) {
           {formatMoney(day.pnl)}
         </div>
       </div>
+      {day.breadth ? <SelectedDayBreadth breadth={day.breadth} /> : null}
       {day.trades.length > 0 ? (
         <div className="divide-y divide-white/10">
           {day.trades.map((trade) => (
@@ -200,6 +203,82 @@ function SelectedDayTrades({ day }: { day: PnlCalendarDay }) {
       ) : (
         <div className="px-4 py-5 text-sm text-zinc-500">No trades opened on this date.</div>
       )}
+    </div>
+  );
+}
+
+function DayBreadthMini({ breadth }: { breadth: PnlCalendarBreadth }) {
+  return (
+    <div className="mt-3 grid gap-1 font-mono text-[10px] leading-none text-zinc-500">
+      <div aria-label={`4% ${formatBreadthCount(breadth.up4Percent)}/${formatBreadthCount(breadth.down4Percent)}`}>
+        <span className="mr-1 text-zinc-500">4%</span>
+        <span className={breadthCountClass("up", breadth.up4Percent, breadth.down4Percent)}>
+          {formatBreadthCount(breadth.up4Percent)}
+        </span>
+        <span className="text-zinc-600">/</span>
+        <span className={breadthCountClass("down", breadth.up4Percent, breadth.down4Percent)}>
+          {formatBreadthCount(breadth.down4Percent)}
+        </span>
+      </div>
+      <div aria-label={`13% ${formatBreadthCount(breadth.up13In34Days)}/${formatBreadthCount(breadth.down13In34Days)}`}>
+        <span className="mr-1 text-zinc-500">13%</span>
+        <span className={breadthCountClass("up", breadth.up13In34Days, breadth.down13In34Days)}>
+          {formatBreadthCount(breadth.up13In34Days)}
+        </span>
+        <span className="text-zinc-600">/</span>
+        <span className={breadthCountClass("down", breadth.up13In34Days, breadth.down13In34Days)}>
+          {formatBreadthCount(breadth.down13In34Days)}
+        </span>
+      </div>
+      <div aria-label={`5d ${formatBreadthRatio(breadth.ratio5Day)}`}>
+        5d <span className={breadthRatioClass(breadth.ratio5Day)}>{formatBreadthRatio(breadth.ratio5Day)}</span>
+      </div>
+    </div>
+  );
+}
+
+function SelectedDayBreadth({ breadth }: { breadth: PnlCalendarBreadth }) {
+  return (
+    <div className="grid gap-3 border-b border-white/10 px-4 py-3 sm:grid-cols-3">
+      <div className="text-xs uppercase tracking-[0.12em] text-zinc-500">Breadth</div>
+      <BreadthDetailMetric
+        down={breadth.down4Percent}
+        label="4% up/down"
+        up={breadth.up4Percent}
+      />
+      <BreadthDetailMetric
+        down={breadth.down13In34Days}
+        label="13% in 34 days"
+        up={breadth.up13In34Days}
+      />
+      <div className="sm:col-start-2">
+        <div className="text-xs text-zinc-500">5 day ratio</div>
+        <div className={`mt-1 font-mono text-sm font-semibold ${breadthRatioClass(breadth.ratio5Day)}`}>
+          {formatBreadthRatio(breadth.ratio5Day)}:1
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BreadthDetailMetric({
+  down,
+  label,
+  up,
+}: {
+  down: number;
+  label: string;
+  up: number;
+}) {
+  return (
+    <div>
+      <div className="text-xs text-zinc-500">{label}</div>
+      <div className="mt-1 flex items-baseline gap-2 font-mono text-sm">
+        <span className={breadthCountClass("up", up, down)}>{formatBreadthCount(up)}</span>
+        <span className="text-zinc-500">up</span>
+        <span className={breadthCountClass("down", up, down)}>{formatBreadthCount(down)}</span>
+        <span className="text-zinc-500">down</span>
+      </div>
     </div>
   );
 }
@@ -254,6 +333,37 @@ function pnlClass(value: number | null) {
   }
 
   return value > 0 ? "text-emerald-300" : "text-rose-300";
+}
+
+function breadthCountClass(side: "down" | "up", up: number, down: number) {
+  if (up === down) {
+    return "text-zinc-300";
+  }
+
+  if (side === "up") {
+    return up > down ? "font-semibold text-emerald-300" : "text-zinc-300";
+  }
+
+  return down > up ? "font-semibold text-rose-300" : "text-zinc-300";
+}
+
+function breadthRatioClass(value: number) {
+  if (value > 1) {
+    return "text-emerald-300";
+  }
+  if (value < 1) {
+    return "text-rose-300";
+  }
+
+  return "text-zinc-300";
+}
+
+function formatBreadthCount(value: number) {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value);
+}
+
+function formatBreadthRatio(value: number) {
+  return value.toFixed(2);
 }
 
 function selectedMonthDay(

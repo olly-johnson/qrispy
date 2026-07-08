@@ -175,4 +175,33 @@ describe("buildPnlCalendar", () => {
       },
     ]);
   });
+
+  it("attaches compact breadth data to matching market dates", () => {
+    const calendar = buildPnlCalendar({
+      breadthRows: [
+        {
+          date: "2026-04-06",
+          down13In34Days: 90,
+          down4Percent: 12,
+          ratio5Day: 1.7,
+          up13In34Days: 180,
+          up4Percent: 36,
+        },
+      ],
+      now: new Date("2026-07-08T12:00:00.000Z"),
+      selectedDay: "2026-04-06",
+      trades: [],
+    });
+    const day = selectedCalendarMonth(calendar, 4).weeks[1].days[1];
+
+    expect(day.breadth).toEqual({
+      date: "2026-04-06",
+      down13In34Days: 90,
+      down4Percent: 12,
+      ratio5Day: 1.7,
+      up13In34Days: 180,
+      up4Percent: 36,
+    });
+    expect(calendar.days["2026-04-06"].breadth).toEqual(day.breadth);
+  });
 });

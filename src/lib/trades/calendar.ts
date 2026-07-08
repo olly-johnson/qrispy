@@ -20,7 +20,17 @@ export type PnlCalendarTradeEntry = {
   targetKind: "group" | "trade";
 };
 
+export type PnlCalendarBreadth = {
+  date: string;
+  down13In34Days: number;
+  down4Percent: number;
+  ratio5Day: number;
+  up13In34Days: number;
+  up4Percent: number;
+};
+
 export type PnlCalendarDay = {
+  breadth: PnlCalendarBreadth | null;
   date: string;
   dayOfMonth: number;
   inMonth: boolean;
@@ -63,6 +73,7 @@ export type PnlCalendar = {
 };
 
 export type PnlCalendarDayBucket = {
+  breadth: PnlCalendarBreadth | null;
   pnl: number | null;
   trades: PnlCalendarTradeEntry[];
   tradeCount: number;
@@ -71,6 +82,7 @@ export type PnlCalendarDayBucket = {
 };
 
 type PnlCalendarInput = {
+  breadthRows?: PnlCalendarBreadth[];
   now?: Date;
   selectedDay?: string;
   selectedMonth?: number;
@@ -106,6 +118,7 @@ export function buildPnlCalendar(input: PnlCalendarInput): PnlCalendar {
   const currentMarketDate = marketDateParts(now.toISOString());
   const year = currentMarketDate.year;
   const buckets = buildDayBuckets(input.trades, year);
+  const breadthByDate = buildBreadthByDate(input.breadthRows ?? [], year);
 
   return {
     year,
@@ -117,7 +130,7 @@ export function buildPnlCalendar(input: PnlCalendarInput): PnlCalendar {
         year,
       }),
     ),
-    days: serializeBuckets(buckets),
+    days: serializeBuckets(buckets, breadthByDate),
     selectedDay: validSelectedDay(input.selectedDay, year),
     selectedMonth: validMonth(input.selectedMonth) ?? currentMarketDate.month,
   };
@@ -130,11 +143,13 @@ export function selectedCalendarMonth(
   const month = validMonth(monthNumber) ?? calendar.selectedMonth;
   const summary = calendar.months[month - 1];
   const buckets = deserializeBuckets(calendar.days);
+  const breadthByDate = deserializeBreadth(calendar.days);
 
   return {
     ...summary,
     weeks: buildMonthWeeks({
       buckets,
+      breadthByDate,
       month,
       year: calendar.year,
     }),
@@ -148,6 +163,7 @@ export function buildSelectedCalendarMonth(input: {
 }): PnlCalendarSelectedMonth {
   const month = validMonth(input.month) ?? input.calendar.selectedMonth;
   const buckets = buildDayBuckets(input.trades, input.calendar.year);
+  const breadthByDate = deserializeBreadth(input.calendar.days);
   const summary = buildMonthSummary({
     buckets,
     month,
@@ -158,6 +174,7 @@ export function buildSelectedCalendarMonth(input: {
   return {
     ...summary,
     weeks: buildMonthWeeks({
+      breadthByDate,
       buckets,
       month,
       year: input.calendar.year,
@@ -205,18 +222,42 @@ function buildDayBuckets(trades: PnlCalendarTradeInput[], year: number) {
   return buckets;
 }
 
-function serializeBuckets(buckets: Map<string, DayBucket>) {
+function serializeBuckets(
+  buckets: Map<string, DayBucket>,
+  breadthByDate: Map<string, PnlCalendarBreadth>,
+) {
+  const dates = new Set([...buckets.keys(), ...breadthByDate.keys()]);
+
   return Object.fromEntries(
-    Array.from(buckets.entries(), ([date, bucket]) => [
-      date,
-      {
-        pnl: bucketPnl(bucket),
-        trades: bucket.trades,
-        tradeCount: bucket.tradeCount,
-        unknownPnlTradeCount: bucket.unknownPnlTradeCount,
-        valuedTradeCount: bucket.valuedTradeCount,
-      },
-    ]),
+    Array.from(dates, (date) => {
+      const bucket = buckets.get(date);
+
+      if (!bucket) {
+        return [
+          date,
+          {
+            breadth: breadthByDate.get(date) ?? null,
+            pnl: 0,
+            trades: [],
+            tradeCount: 0,
+            unknownPnlTradeCount: 0,
+            valuedTradeCount: 0,
+          },
+        ];
+      }
+
+      return [
+        date,
+        {
+          breadth: breadthByDate.get(date) ?? null,
+          pnl: bucketPnl(bucket),
+          trades: bucket.trades,
+          tradeCount: bucket.tradeCount,
+          unknownPnlTradeCount: bucket.unknownPnlTradeCount,
+          valuedTradeCount: bucket.valuedTradeCount,
+        },
+      ];
+    }),
   );
 }
 
@@ -232,6 +273,16 @@ function deserializeBuckets(days: Record<string, PnlCalendarDayBucket>) {
         valuedTradeCount: day.valuedTradeCount,
       },
     ]),
+  );
+}
+
+function deserializeBreadth(days: Record<string, PnlCalendarDayBucket>) {
+  return new Map(
+    Object.entries(days)
+      .filter((entry): entry is [string, PnlCalendarDayBucket & { breadth: PnlCalendarBreadth }] =>
+        entry[1].breadth != null,
+      )
+      .map(([date, day]) => [date, day.breadth]),
   );
 }
 
@@ -272,6 +323,7 @@ function buildMonthSummary(input: {
 }
 
 function buildMonthWeeks(input: {
+  breadthByDate: Map<string, PnlCalendarBreadth>;
   buckets: Map<string, DayBucket>;
   month: number;
   year: number;
@@ -294,6 +346,7 @@ function buildMonthWeeks(input: {
       const date = utcDateString(cursor);
       const inMonth = cursor.getUTCMonth() === input.month - 1;
       const day = buildDayCell({
+        breadth: input.breadthByDate.get(date) ?? null,
         bucket: input.buckets.get(date),
         date,
         dayOfMonth: cursor.getUTCDate(),
@@ -315,6 +368,7 @@ function buildMonthWeeks(input: {
 }
 
 function buildDayCell(input: {
+  breadth: PnlCalendarBreadth | null;
   bucket: DayBucket | undefined;
   date: string;
   dayOfMonth: number;
@@ -323,6 +377,7 @@ function buildDayCell(input: {
   const bucket = input.bucket;
   if (!bucket) {
     return {
+      breadth: input.inMonth ? input.breadth : null,
       date: input.date,
       dayOfMonth: input.dayOfMonth,
       inMonth: input.inMonth,
@@ -334,6 +389,7 @@ function buildDayCell(input: {
   }
 
   return {
+    breadth: input.inMonth ? input.breadth : null,
     date: input.date,
     dayOfMonth: input.dayOfMonth,
     inMonth: input.inMonth,
@@ -342,6 +398,14 @@ function buildDayCell(input: {
     tradeCount: bucket.tradeCount,
     unknownPnlTradeCount: bucket.unknownPnlTradeCount,
   };
+}
+
+function buildBreadthByDate(rows: PnlCalendarBreadth[], year: number) {
+  return new Map(
+    rows
+      .filter((row) => row.date.startsWith(`${year}-`))
+      .map((row) => [row.date, row]),
+  );
 }
 
 function buildWeekTotal(days: PnlCalendarDay[], weekIndex: number) {

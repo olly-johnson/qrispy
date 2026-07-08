@@ -20,6 +20,7 @@ import {
 import {
   buildPnlCalendar,
   type PnlCalendar,
+  type PnlCalendarBreadth,
   type PnlCalendarTradeInput,
 } from "@/lib/trades/calendar";
 import { reconstructTrades } from "@/lib/trades/reconstruct";
@@ -209,6 +210,26 @@ type PnlCalendarClient = {
           data: Record<string, unknown>[] | null;
           error: unknown;
         }>;
+      };
+    };
+  };
+};
+
+type PnlCalendarBreadthClient = {
+  from(table: "stockbee_breadth_rows"): {
+    select(
+      columns: "date,up_4_percent,down_4_percent,up_13_in_34_days,down_13_in_34_days,ratio_5_day",
+    ): {
+      gte(column: "date", value: string): {
+        lte(column: "date", value: string): {
+          order(
+            column: "date",
+            options: { ascending: boolean },
+          ): Promise<{
+            data: Record<string, unknown>[] | null;
+            error: unknown;
+          }>;
+        };
       };
     };
   };
@@ -540,6 +561,7 @@ export async function getTradeHistory(
 export async function getPnlCalendarData(
   userId: string,
   options: {
+    breadthClient?: unknown;
     client?: unknown;
     now?: Date;
     selectedDay?: string;
@@ -551,9 +573,16 @@ export async function getPnlCalendarData(
   const supabase =
     (options.client as PnlCalendarClient | undefined) ??
     ((await createSupabaseServerClient()) as PnlCalendarClient | null);
+  const breadthRowsPromise = loadPnlCalendarBreadthRows({
+    client:
+      (options.breadthClient as PnlCalendarBreadthClient | undefined) ??
+      (createSupabaseAdminClient() as PnlCalendarBreadthClient | null),
+    year,
+  });
 
   if (!supabase) {
     return buildPnlCalendar({
+      breadthRows: await breadthRowsPromise,
       now,
       selectedDay: options.selectedDay,
       selectedMonth: options.selectedMonth,
@@ -561,7 +590,7 @@ export async function getPnlCalendarData(
     });
   }
 
-  const [tradesResult, groupsResult, membersResult] = await Promise.all([
+  const [tradesResult, groupsResult, membersResult, breadthRows] = await Promise.all([
     supabase
       .from("trades")
       .select("*")
@@ -579,6 +608,7 @@ export async function getPnlCalendarData(
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false }),
+    breadthRowsPromise,
   ]);
 
   for (const result of [tradesResult, groupsResult, membersResult]) {
@@ -615,6 +645,7 @@ export async function getPnlCalendarData(
   }
 
   return buildPnlCalendar({
+    breadthRows,
     now,
     selectedDay: options.selectedDay,
     selectedMonth: options.selectedMonth,
@@ -636,6 +667,43 @@ export async function getPnlCalendarData(
       };
     }),
   });
+}
+
+async function loadPnlCalendarBreadthRows(input: {
+  client: PnlCalendarBreadthClient | null;
+  year: number;
+}): Promise<PnlCalendarBreadth[]> {
+  if (!input.client) {
+    return [];
+  }
+
+  const { data, error } = await input.client
+    .from("stockbee_breadth_rows")
+    .select(
+      "date,up_4_percent,down_4_percent,up_13_in_34_days,down_13_in_34_days,ratio_5_day",
+    )
+    .gte("date", `${input.year}-01-01`)
+    .lte("date", `${input.year}-12-31`)
+    .order("date", { ascending: true });
+
+  if (error) {
+    return [];
+  }
+
+  return (data ?? []).map(mapPnlCalendarBreadth);
+}
+
+function mapPnlCalendarBreadth(
+  row: Record<string, unknown>,
+): PnlCalendarBreadth {
+  return {
+    date: String(row.date),
+    down13In34Days: numberOrZero(row.down_13_in_34_days),
+    down4Percent: numberOrZero(row.down_4_percent),
+    ratio5Day: numberOrZero(row.ratio_5_day),
+    up13In34Days: numberOrZero(row.up_13_in_34_days),
+    up4Percent: numberOrZero(row.up_4_percent),
+  };
 }
 
 function buildCalendarGroupTargets(input: {

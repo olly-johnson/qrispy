@@ -10,6 +10,7 @@ Add an authenticated `/calendar` page that shows the current year's monthly P&L 
 - Let the user select a month on the same page and view a daily calendar breakdown similar to the reference image.
 - Group trades by opening date in US market time.
 - Include open trades using stop-loss P&L when stop-loss values are available.
+- Show compact market breadth context on each date when Stockbee history exists.
 - Reuse existing Qrispy trade and P&L rules instead of creating a second interpretation of trade outcomes.
 
 ## Non-Goals
@@ -17,7 +18,7 @@ Add an authenticated `/calendar` page that shows the current year's monthly P&L 
 - No editing trades, stops, or review fields from the calendar.
 - No historical year picker in the first version.
 - No dashboard metric changes.
-- No new Supabase tables or migrations. Use existing `trades` and `trade_stop_groups` data.
+- No new Supabase tables or migrations. Use existing `trades`, `trade_stop_groups`, trade review group tables, and `stockbee_breadth_rows` data.
 
 ## Data Rules
 
@@ -28,6 +29,8 @@ Closed trades contribute `realizedPnl`.
 Open trades contribute their stop-loss P&L using the existing headline trade P&L rule: sum available `stopUnrealizedPnl` values from the trade's stop groups. If an open trade has no usable stop-loss P&L, that trade contributes no numeric P&L and the day/month should still count the trade.
 
 Totals are rounded as money after aggregation and do not invent a value for unknown open-trade risk.
+
+Breadth rows are keyed by market date from the existing `stockbee_breadth_rows` table. The calendar only needs `up_4_percent`, `down_4_percent`, `up_13_in_34_days`, `down_13_in_34_days`, and `ratio_5_day`. Missing breadth rows should leave the date cell unchanged rather than failing the calendar.
 
 ## Page Structure
 
@@ -53,9 +56,11 @@ The selected month section shows:
 - weekday columns from Sunday through Saturday,
 - a weekly total column,
 - each in-month day cell with day number, P&L, and trade count,
+- a compact breadth strip in day cells when data exists: 4% up/down, 13% up/down, and 5d ratio,
+- a selected-day detail panel with the trades opened that day plus fuller breadth labels,
 - muted leading/trailing days from adjacent months only for grid alignment,
 - empty trading days as `$0` and `0 trades`,
-- day cells are not links in the first version.
+- day cells are links that preserve the selected month and date.
 
 On small screens, the month overview remains compact and the day grid can horizontally scroll rather than collapsing into unreadable cards.
 
