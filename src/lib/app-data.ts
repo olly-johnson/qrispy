@@ -17,6 +17,12 @@ import {
   type TradeReviewGroupMemberSource,
   type TradeReviewGroupSource,
 } from "@/lib/trade-review-groups";
+import {
+  buildPnlCalendar,
+  type PnlCalendar,
+  type PnlCalendarBreadth,
+  type PnlCalendarTradeInput,
+} from "@/lib/trades/calendar";
 import { reconstructTrades } from "@/lib/trades/reconstruct";
 import type { CanonicalFill } from "@/lib/trades/types";
 
@@ -143,6 +149,87 @@ type TradeHistoryClient = {
           data: Record<string, unknown>[] | null;
           error: unknown;
         }>;
+      };
+    };
+  };
+};
+
+type PnlCalendarClient = {
+  from(table: "trades"): {
+    select(columns: "*"): {
+      eq(column: "user_id", value: string): {
+        gte(column: "opened_at", value: string): {
+          lt(column: "opened_at", value: string): {
+            order(
+              column: "opened_at",
+              options: { ascending: boolean },
+            ): Promise<{
+              data: Record<string, unknown>[] | null;
+              error: unknown;
+            }>;
+          };
+        };
+      };
+    };
+  };
+  from(table: "trade_stop_groups"): {
+    select(columns: "*"): {
+      eq(column: "user_id", value: string): {
+        in(column: "trade_id", values: string[]): {
+          order(
+            column: "entry_date",
+            options: { ascending: boolean },
+          ): Promise<{
+            data: Record<string, unknown>[] | null;
+            error: unknown;
+          }>;
+        };
+      };
+    };
+  };
+  from(table: "trade_review_groups"): {
+    select(columns: "*"): {
+      eq(column: "user_id", value: string): {
+        order(
+          column: "created_at",
+          options: { ascending: boolean },
+        ): Promise<{
+          data: Record<string, unknown>[] | null;
+          error: unknown;
+        }>;
+      };
+    };
+  };
+  from(table: "trade_review_group_members"): {
+    select(columns: "*"): {
+      eq(column: "user_id", value: string): {
+        order(
+          column: "created_at",
+          options: { ascending: boolean },
+        ): Promise<{
+          data: Record<string, unknown>[] | null;
+          error: unknown;
+        }>;
+      };
+    };
+  };
+};
+
+type PnlCalendarBreadthClient = {
+  from(table: "stockbee_breadth_rows"): {
+    select(
+      columns: "date,up_4_percent,down_4_percent,up_13_in_34_days,down_13_in_34_days,ratio_5_day",
+    ): {
+      gte(column: "date", value: string): {
+        lte(column: "date", value: string): {
+          order(
+            column: "date",
+            options: { ascending: boolean },
+          ): Promise<{
+            data: Record<string, unknown>[] | null;
+            error: unknown;
+          }>;
+        };
       };
     };
   };
@@ -469,6 +556,188 @@ export async function getTradeHistory(
     groups: (groupsResult.data ?? []).map(mapTradeReviewGroup),
     members: (membersResult.data ?? []).map(mapTradeReviewGroupMember),
   });
+}
+
+export async function getPnlCalendarData(
+  userId: string,
+  options: {
+    breadthClient?: unknown;
+    client?: unknown;
+    now?: Date;
+    selectedDay?: string;
+    selectedMonth?: number;
+  } = {},
+): Promise<PnlCalendar> {
+  const now = options.now ?? new Date();
+  const year = marketYear(now);
+  const supabase =
+    (options.client as PnlCalendarClient | undefined) ??
+    ((await createSupabaseServerClient()) as PnlCalendarClient | null);
+  const breadthRowsPromise = loadPnlCalendarBreadthRows({
+    client:
+      (options.breadthClient as PnlCalendarBreadthClient | undefined) ??
+      (createSupabaseAdminClient() as PnlCalendarBreadthClient | null),
+    year,
+  });
+
+  if (!supabase) {
+    return buildPnlCalendar({
+      breadthRows: await breadthRowsPromise,
+      now,
+      selectedDay: options.selectedDay,
+      selectedMonth: options.selectedMonth,
+      trades: [],
+    });
+  }
+
+  const [tradesResult, groupsResult, membersResult, breadthRows] = await Promise.all([
+    supabase
+      .from("trades")
+      .select("*")
+      .eq("user_id", userId)
+      .gte("opened_at", `${year}-01-01T00:00:00.000Z`)
+      .lt("opened_at", `${year + 1}-01-01T00:00:00.000Z`)
+      .order("opened_at", { ascending: true }),
+    supabase
+      .from("trade_review_groups")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("trade_review_group_members")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
+    breadthRowsPromise,
+  ]);
+
+  for (const result of [tradesResult, groupsResult, membersResult]) {
+    if (result.error) {
+      throw result.error;
+    }
+  }
+
+  const rows = tradesResult.data ?? [];
+  const groupTargetsByReconstructionKey = buildCalendarGroupTargets({
+    groups: (groupsResult.data ?? []).map(mapTradeReviewGroup),
+    members: (membersResult.data ?? []).map(mapTradeReviewGroupMember),
+    trades: rows.map(mapReviewableTrade),
+  });
+  const openTradeIds = rows
+    .filter((row) => String(row.status) === "OPEN")
+    .map((row) => String(row.id));
+  const stopGroups =
+    openTradeIds.length > 0
+      ? await loadStopGroupRows({
+          client: supabase,
+          userId,
+          tradeIds: openTradeIds,
+        })
+      : [];
+  const stopGroupsByTradeId = new Map<string, Array<{ stopUnrealizedPnl: number | null }>>();
+
+  for (const row of stopGroups) {
+    const stopGroup = mapPersistedStopGroupForPosition(row);
+    const groups = stopGroupsByTradeId.get(stopGroup.tradeId) ?? [];
+
+    groups.push({ stopUnrealizedPnl: stopGroup.stopUnrealizedPnl });
+    stopGroupsByTradeId.set(stopGroup.tradeId, groups);
+  }
+
+  return buildPnlCalendar({
+    breadthRows,
+    now,
+    selectedDay: options.selectedDay,
+    selectedMonth: options.selectedMonth,
+    trades: rows.map((row): PnlCalendarTradeInput => {
+      const id = String(row.id);
+      const target = groupTargetsByReconstructionKey.get(
+        String(row.reconstruction_key ?? ""),
+      );
+
+      return {
+        href: target?.href ?? `/trades/${id}`,
+        id,
+        symbol: String(row.symbol),
+        status: String(row.status),
+        openedAt: String(row.opened_at),
+        realizedPnl: numberOrNull(row.realized_pnl),
+        stopGroups: stopGroupsByTradeId.get(id) ?? [],
+        targetKind: target?.kind ?? "trade",
+      };
+    }),
+  });
+}
+
+async function loadPnlCalendarBreadthRows(input: {
+  client: PnlCalendarBreadthClient | null;
+  year: number;
+}): Promise<PnlCalendarBreadth[]> {
+  if (!input.client) {
+    return [];
+  }
+
+  const { data, error } = await input.client
+    .from("stockbee_breadth_rows")
+    .select(
+      "date,up_4_percent,down_4_percent,up_13_in_34_days,down_13_in_34_days,ratio_5_day",
+    )
+    .gte("date", `${input.year}-01-01`)
+    .lte("date", `${input.year}-12-31`)
+    .order("date", { ascending: true });
+
+  if (error) {
+    return [];
+  }
+
+  return (data ?? []).map(mapPnlCalendarBreadth);
+}
+
+function mapPnlCalendarBreadth(
+  row: Record<string, unknown>,
+): PnlCalendarBreadth {
+  return {
+    date: String(row.date),
+    down13In34Days: numberOrZero(row.down_13_in_34_days),
+    down4Percent: numberOrZero(row.down_4_percent),
+    ratio5Day: numberOrZero(row.ratio_5_day),
+    up13In34Days: numberOrZero(row.up_13_in_34_days),
+    up4Percent: numberOrZero(row.up_4_percent),
+  };
+}
+
+function buildCalendarGroupTargets(input: {
+  groups: TradeReviewGroupSource[];
+  members: TradeReviewGroupMemberSource[];
+  trades: ReviewableTrade[];
+}) {
+  const targets = new Map<string, { href: string; kind: "group" }>();
+  const tradesByReconstructionKey = new Map(
+    input.trades.map((trade) => [trade.reconstructionKey, trade]),
+  );
+
+  for (const group of input.groups) {
+    const activeMembers = input.members
+      .filter((member) => member.groupId === group.id)
+      .filter((member) => {
+        const trade = tradesByReconstructionKey.get(member.reconstructionKey);
+
+        return trade?.status === "CLOSED";
+      });
+
+    if (activeMembers.length < 2) {
+      continue;
+    }
+
+    for (const member of activeMembers) {
+      targets.set(member.reconstructionKey, {
+        href: `/trades/groups/${group.id}`,
+        kind: "group",
+      });
+    }
+  }
+
+  return targets;
 }
 
 export async function getTradeDetail(
@@ -1243,6 +1512,15 @@ function tomorrowUtc(now: Date) {
   return new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
   ).toISOString();
+}
+
+function marketYear(now: Date) {
+  const year = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+  }).format(now);
+
+  return Number(year);
 }
 
 function overlapsTradeHistoryWindow(row: Record<string, unknown>) {
