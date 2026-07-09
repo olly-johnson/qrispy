@@ -89,7 +89,7 @@ export async function collectGapperNewsSources({
 
   const request = { previousCloseAt, symbol: symbol.toUpperCase() };
   const marketauxSources = marketauxProvider
-    ? await marketauxProvider.search(request)
+    ? await searchOptionalSources(marketauxProvider, request)
     : [];
 
   if (marketauxSources.length > 0) {
@@ -270,7 +270,10 @@ export function createMarketauxNewsSearchProvider({
       const url = new URL(`${baseUrl.replace(/\/$/, "")}/news/all`);
       url.searchParams.set("api_token", apiKey);
       url.searchParams.set("symbols", request.symbol);
-      url.searchParams.set("published_after", request.previousCloseAt);
+      url.searchParams.set(
+        "published_after",
+        formatMarketauxDateParam(request.previousCloseAt),
+      );
       url.searchParams.set("filter_entities", "true");
       url.searchParams.set("must_have_entities", "true");
       url.searchParams.set("language", "en");
@@ -515,6 +518,16 @@ function cutoffTime(previousCloseAt: string) {
   }
 
   return cutoff;
+}
+
+function formatMarketauxDateParam(value: string) {
+  const date = new Date(value);
+
+  if (!Number.isFinite(date.getTime())) {
+    throw new Error("Gapper previous close cutoff is invalid");
+  }
+
+  return date.toISOString().slice(0, 19);
 }
 
 function isWebSourceFresh(source: OpenAiWebNewsSource, cutoff: number) {

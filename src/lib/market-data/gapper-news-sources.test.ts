@@ -140,6 +140,34 @@ describe("collectGapperNewsSources", () => {
     expect(grok.search).not.toHaveBeenCalled();
   });
 
+  it("uses web when the optional Marketaux fallback is unavailable", async () => {
+    const marketaux: NewsSourceProvider = {
+      search: vi.fn(async () => {
+        throw new Error("Marketaux news request failed with 400");
+      }),
+    };
+    const webSource = source("web");
+    const web: NewsSourceProvider = { search: vi.fn(async () => [webSource]) };
+    const grok: NewsSourceProvider = { search: vi.fn() };
+
+    await expect(
+      collectGapperNewsSources({
+        massiveNews: [],
+        marketauxProvider: marketaux,
+        previousCloseAt: "2026-06-15T20:00:00.000Z",
+        symbol: "ACME",
+        webProvider: web,
+        grokProvider: grok,
+      }),
+    ).resolves.toEqual({ layer: "web", sources: [webSource] });
+
+    expect(web.search).toHaveBeenCalledWith({
+      previousCloseAt: "2026-06-15T20:00:00.000Z",
+      symbol: "ACME",
+    });
+    expect(grok.search).not.toHaveBeenCalled();
+  });
+
   it("uses Grok only when Massive, Marketaux, and web are empty", async () => {
     const marketaux: NewsSourceProvider = { search: vi.fn(async () => []) };
     const web: NewsSourceProvider = { search: vi.fn(async () => []) };
@@ -257,9 +285,7 @@ describe("createMarketauxNewsSearchProvider", () => {
     expect(requestUrl.toString()).toContain("https://api.marketaux.com/v1/news/all");
     expect(requestUrl.searchParams.get("api_token")).toBe("marketaux-key");
     expect(requestUrl.searchParams.get("symbols")).toBe("ACME");
-    expect(requestUrl.searchParams.get("published_after")).toBe(
-      "2026-06-15T20:00:00.000Z",
-    );
+    expect(requestUrl.searchParams.get("published_after")).toBe("2026-06-15T20:00:00");
     expect(requestUrl.searchParams.get("filter_entities")).toBe("true");
   });
 });
