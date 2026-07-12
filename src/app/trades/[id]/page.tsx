@@ -5,9 +5,11 @@ import { ArrowLeft } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { formatDateTime, formatMoney } from "@/components/format";
 import { TradeChartPanel } from "@/components/trade-chart-panel";
+import { TradeReviewCard } from "@/components/trade-review-card";
 import { requireUser } from "@/lib/auth/session";
 import { getTradeDetail } from "@/lib/app-data";
 import { tradeHeadlinePnlValue } from "@/lib/trades/display";
+import { getTradeReview } from "@/lib/trades/review";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +20,10 @@ export default async function TradeDetailPage({
 }) {
   const user = await requireUser();
   const { id } = await params;
-  const trade = await getTradeDetail(user.id, id);
+  const [trade, review] = await Promise.all([
+    getTradeDetail(user.id, id),
+    getTradeReview(user.id, { tradeId: id }),
+  ]);
 
   if (!trade) {
     notFound();
@@ -73,6 +78,8 @@ export default async function TradeDetailPage({
       </section>
 
       <TradeChartPanel charts={trade.charts} stopGroups={trade.stopGroups} />
+
+      {review ? <TradeReviewCard review={review} /> : null}
 
       <section className="mt-8">
         <h2 className="text-lg font-semibold">Fill Path</h2>

@@ -4,9 +4,11 @@ import { notFound } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
 import { TradeChartPanel } from "@/components/trade-chart-panel";
+import { TradeReviewCard } from "@/components/trade-review-card";
 import { TradeReviewGroupDetail } from "@/components/trade-review-group-detail";
 import { getTradeReviewGroupDetail } from "@/lib/app-data";
 import { requireUser } from "@/lib/auth/session";
+import { getTradeReview } from "@/lib/trades/review";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +19,10 @@ export default async function TradeReviewGroupPage({
 }) {
   const user = await requireUser();
   const { id } = await params;
-  const group = await getTradeReviewGroupDetail(user.id, id);
+  const [group, review] = await Promise.all([
+    getTradeReviewGroupDetail(user.id, id),
+    getTradeReview(user.id, { groupId: id }),
+  ]);
 
   if (!group) {
     notFound();
@@ -41,6 +46,7 @@ export default async function TradeReviewGroupPage({
       </div>
 
       <TradeChartPanel charts={group.charts} stopGroups={[]} title="Campaign chart" />
+      {review ? <TradeReviewCard review={review} /> : null}
       <TradeReviewGroupDetail group={group} />
     </AppShell>
   );
