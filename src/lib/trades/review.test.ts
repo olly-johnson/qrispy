@@ -1,4 +1,4 @@
-import { buildTradeReviewRow } from "@/lib/trades/review";
+import { buildTradeReviewRow, getTradeReview } from "@/lib/trades/review";
 
 describe("buildTradeReviewRow", () => {
   const base = { tradeId: "t1", userId: "u1" };
@@ -65,5 +65,71 @@ describe("buildTradeReviewRow", () => {
     expect(() =>
       buildTradeReviewRow({ userId: "u1", tradeId: "t1", groupId: "g1" }),
     ).toThrow(/exactly one/);
+  });
+});
+
+describe("getTradeReview", () => {
+  it.each([
+    ["trade", { tradeId: "trade-1" }, "trade_id", "trade-1"],
+    ["campaign", { groupId: "group-1" }, "group_id", "group-1"],
+  ] as const)("loads an owner-scoped %s review", async (_label, target, column, id) => {
+    const maybeSingle = vi.fn().mockResolvedValue({
+      data: {
+        id: "review-1",
+        user_id: "user-1",
+        trade_id: target.tradeId ?? null,
+        group_id: target.groupId ?? null,
+        setup_type: "parabolic_short",
+        grade: "F",
+        summary: "Waited for the extension.",
+        what_went_well: "Correct setup.",
+        what_went_wrong: "Entry was early.",
+        lessons_learned: "Wait for weakness.",
+        created_at: "2026-06-22T12:00:00.000Z",
+        updated_at: "2026-06-24T12:00:00.000Z",
+      },
+      error: null,
+    });
+    const targetEq = vi.fn(() => ({ maybeSingle }));
+    const userEq = vi.fn(() => ({ eq: targetEq }));
+    const select = vi.fn(() => ({ eq: userEq }));
+    const from = vi.fn(() => ({ select }));
+
+    await expect(
+      getTradeReview("user-1", target, { client: { from } }),
+    ).resolves.toEqual({
+      id: "review-1",
+      userId: "user-1",
+      tradeId: target.tradeId ?? null,
+      groupId: target.groupId ?? null,
+      setupType: "parabolic_short",
+      grade: "F",
+      summary: "Waited for the extension.",
+      whatWentWell: "Correct setup.",
+      whatWentWrong: "Entry was early.",
+      lessonsLearned: "Wait for weakness.",
+      createdAt: "2026-06-22T12:00:00.000Z",
+      updatedAt: "2026-06-24T12:00:00.000Z",
+    });
+
+    expect(from).toHaveBeenCalledWith("trade_reviews");
+    expect(userEq).toHaveBeenCalledWith("user_id", "user-1");
+    expect(targetEq).toHaveBeenCalledWith(column, id);
+  });
+
+  it("returns null when the target has no stored review", async () => {
+    const from = vi.fn(() => ({
+      select: () => ({
+        eq: () => ({
+          eq: () => ({
+            maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+          }),
+        }),
+      }),
+    }));
+
+    await expect(
+      getTradeReview("user-1", { tradeId: "trade-1" }, { client: { from } }),
+    ).resolves.toBeNull();
   });
 });
