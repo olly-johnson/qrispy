@@ -444,7 +444,10 @@ export async function getDashboardData(userId: string) {
         .order("closed_at", { ascending: false }),
     ]);
 
-  const positions = mapLatestPositions(positionsResult.data ?? []);
+  const positions = mapLatestPositions(
+    positionsResult.data ?? [],
+    snapshotResult.data?.snapshot_at,
+  );
   const trades = (tradesResult.data ?? []).map(mapTrade);
   const expectancyTrades = (expectancyTradesResult.data ?? []).map(mapTrade);
   const openTradeRows = openTradesResult.data ?? [];
@@ -1122,13 +1125,16 @@ function emptyDashboardData() {
   };
 }
 
-export function mapLatestPositions(rows: Record<string, unknown>[]) {
-  const latestSnapshotAt = rows[0]?.snapshot_at;
+export function mapLatestPositions(
+  rows: Record<string, unknown>[],
+  portfolioSnapshotAt?: string,
+) {
+  const currentSnapshotAt = portfolioSnapshotAt ?? rows[0]?.snapshot_at;
   const seen = new Set<string>();
   const positions: DashboardPosition[] = [];
 
   for (const row of rows) {
-    if (row.snapshot_at !== latestSnapshotAt) {
+    if (row.snapshot_at !== currentSnapshotAt) {
       continue;
     }
 

@@ -91,6 +91,48 @@ describe("mapLatestPositions", () => {
       },
     ]);
   });
+
+  it("does not revive stale positions when the current portfolio snapshot is empty", () => {
+    expect(
+      mapLatestPositions(
+        [
+          {
+            id: "stale-gh",
+            account_id: "account-1",
+            snapshot_at: "2026-07-27T20:00:00.000Z",
+            symbol: "GH",
+            quantity: 5,
+            average_price: 136,
+          },
+          {
+            id: "stale-ftnt",
+            account_id: "account-1",
+            snapshot_at: "2026-07-27T20:00:00.000Z",
+            symbol: "FTNT",
+            quantity: 4,
+            average_price: 150,
+          },
+          {
+            id: "stale-hnge",
+            account_id: "account-1",
+            snapshot_at: "2026-07-27T20:00:00.000Z",
+            symbol: "HNGE",
+            quantity: 10,
+            average_price: 56,
+          },
+          {
+            id: "stale-tenb",
+            account_id: "account-1",
+            snapshot_at: "2026-07-27T20:00:00.000Z",
+            symbol: "TENB",
+            quantity: 13,
+            average_price: 29,
+          },
+        ],
+        "2026-07-28T20:00:00.000Z",
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("attachPositionStopGroups", () => {
