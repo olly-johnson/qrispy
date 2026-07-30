@@ -152,6 +152,18 @@ describe("gapper summary cache", () => {
     ).toBe(true);
   });
 
+  it("shows the earnings block when research confirms guidance was not reported", () => {
+    expect(
+      hasGappersSummaryEarningsOrGuidance({
+        ...structuredResult(),
+        nextQuarterGuidance: {
+          ...structuredResult().nextQuarterGuidance,
+          status: "not_reported",
+        },
+      }),
+    ).toBe(true);
+  });
+
   it("formats earnings and guidance as actual, YoY percent, and beat percent lines", () => {
     expect(
       formatGappersSummaryEarningsLines({
@@ -165,22 +177,52 @@ describe("gapper summary cache", () => {
           },
         },
         fullYearGuidance: {
-          eps: { priorYear: null, value: null },
-          revenue: { priorYear: null, value: null },
+          eps: { high: null, low: null, priorYear: null, value: null },
+          revenue: { high: null, low: null, priorYear: null, value: null },
+          status: "not_reported",
         },
         nextQuarterGuidance: {
-          eps: { priorYear: 2.78, value: 28.44 },
+          eps: { high: 28.5, low: 28.38, priorYear: 2.78, value: null },
           revenue: {
+            high: 50_500_000_000,
+            low: 49_500_000_000,
             priorYear: 11_310_000_000,
-            value: 50_000_000_000,
+            value: null,
           },
+          status: "reported",
         },
       }),
     ).toEqual([
       "Adjusted EPS $25.11 / YoY 1215% / Beat 24.3%",
       "Rev $41.46B / YoY 346% / Beat 15.7%",
-      "Guidance Next Quarter: EPS 923% YoY / Rev 342% YoY",
-      "Full Year Guidance: NA / NA",
+      "Guidance Next Quarter: EPS $28.38–$28.50 / YoY 923% / Rev $49.5B–$50.5B / YoY 342%",
+      "Full Year Guidance: Not reported",
+    ]);
+  });
+
+  it("shows point guidance without requiring a prior-year comparison", () => {
+    expect(
+      formatGappersSummaryEarningsLines({
+        ...structuredResult(),
+        fullYearGuidance: {
+          eps: { high: null, low: null, priorYear: null, value: null },
+          revenue: {
+            high: null,
+            low: null,
+            priorYear: null,
+            value: 200_000_000_000,
+          },
+          status: "reported",
+        },
+        nextQuarterGuidance: {
+          eps: { high: null, low: null, priorYear: null, value: 1.25 },
+          revenue: { high: null, low: null, priorYear: null, value: null },
+          status: "reported",
+        },
+      }).slice(2),
+    ).toEqual([
+      "Guidance Next Quarter: EPS $1.25 / YoY NA / Rev Not provided",
+      "Full Year Guidance: EPS Not provided / Rev $200B / YoY NA",
     ]);
   });
 
@@ -290,7 +332,7 @@ describe("gapper summary cache", () => {
     };
 
     storage.setItem(
-      "qrispy:gapper-news-summary:v4:openai:gpt-4o-mini:ACME:2026-06-15T20:00:00.000Z",
+      "qrispy:gapper-news-summary:v5:openai:gpt-4o-mini:ACME:2026-06-15T20:00:00.000Z",
       JSON.stringify({ result, savedAt: 1000 }),
     );
 
@@ -541,13 +583,15 @@ function structuredResult(): Extract<
       revenue: { actual: null, estimate: null, priorYear: null },
     },
     fullYearGuidance: {
-      eps: { priorYear: null, value: null },
-      revenue: { priorYear: null, value: null },
+      eps: { high: null, low: null, priorYear: null, value: null },
+      revenue: { high: null, low: null, priorYear: null, value: null },
+      status: "not_applicable",
     },
     headline: "ACME is gapping up with AI peers.",
     nextQuarterGuidance: {
-      eps: { priorYear: null, value: null },
-      revenue: { priorYear: null, value: null },
+      eps: { high: null, low: null, priorYear: null, value: null },
+      revenue: { high: null, low: null, priorYear: null, value: null },
+      status: "not_applicable",
     },
     notableNews: [],
     sourceLayer: "web",
