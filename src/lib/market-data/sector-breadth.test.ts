@@ -40,13 +40,13 @@ describe("buildSectorBreadthSnapshot", () => {
       mapped: 3,
       totalCommonStocks: 4,
       unmapped: 1,
-      withLiveSnapshot: 3,
+      withLiveSnapshot: 4,
     });
     expect(snapshot.liveBreadth).toEqual({
       down13In34Days: 1,
       down4Percent: 1,
       flat: 1,
-      green: 1,
+      green: 2,
       historyEndDate: "2026-06-10",
       isHistoricalStale: false,
       ratio10Day: 1.1,
@@ -55,7 +55,7 @@ describe("buildSectorBreadthSnapshot", () => {
       t2108: 66.67,
       t2108Covered: 3,
       up13In34Days: 1,
-      up4Percent: 1,
+      up4Percent: 2,
     });
     expect(snapshot.sectors.map((sector) => sector.name)).toEqual([
       "Information Technology",
@@ -74,6 +74,13 @@ describe("buildSectorBreadthSnapshot", () => {
     expect(snapshot.sectors[0].industries[0].stocks[0]).toEqual(
       expect.objectContaining({ symbol: "ACME", todayPercent: 10 }),
     );
+    expect(snapshot.ungroupedStocks).toEqual([
+      expect.objectContaining({
+        name: "MISS",
+        symbol: "MISS",
+        todayPercent: 20,
+      }),
+    ]);
   });
 });
 

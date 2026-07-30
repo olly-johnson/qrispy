@@ -70,6 +70,7 @@ export type SectorBreadthSnapshot = {
   };
   loadedAt: string;
   sectors: SectorBreadthSector[];
+  ungroupedStocks: SectorBreadthStock[];
 };
 
 export function buildSectorBreadthSnapshot(input: {
@@ -77,6 +78,7 @@ export function buildSectorBreadthSnapshot(input: {
   historicalMetrics: HistoricalBreadthMetrics;
   loadedAt: string;
   snapshots: NormalizedMarketSnapshot[];
+  stockNames?: Record<string, string>;
   totalCommonStocks: number;
 }): SectorBreadthSnapshot {
   const classificationByTicker = new Map(
@@ -86,43 +88,42 @@ export function buildSectorBreadthSnapshot(input: {
     ]),
   );
   const stocks: Array<SectorBreadthStock & { industry: string; sector: SectorName }> = [];
+  const ungroupedStocks: SectorBreadthStock[] = [];
 
   for (const snapshot of input.snapshots) {
     const classification = classificationByTicker.get(snapshot.symbol);
+    const stock = stockFromSnapshot(
+      snapshot,
+      classification?.name ?? input.stockNames?.[snapshot.symbol] ?? snapshot.symbol,
+    );
 
     if (!classification) {
+      ungroupedStocks.push(stock);
       continue;
     }
 
     stocks.push({
+      ...stock,
       industry: classification.industry,
-      lastUpdatedAt: snapshot.lastUpdatedAt,
-      name: classification.name,
-      price: round(snapshot.price, 2),
       sector: classification.sector,
-      symbol: snapshot.symbol,
-      todayPercent: round(
-        ((snapshot.price - snapshot.previousClose) / snapshot.previousClose) *
-          100,
-        2,
-      ),
-      volume: snapshot.volume,
     });
   }
 
   const sectors = groupSectors(stocks);
-  const liveCounts = participationCounts(stocks);
+  const sortedUngroupedStocks = sortStocks(ungroupedStocks);
+  const allLiveStocks = [...stocks, ...sortedUngroupedStocks];
+  const liveCounts = participationCounts(allLiveStocks);
 
   return {
     coverage: {
       mapped: input.classifications.length,
       totalCommonStocks: input.totalCommonStocks,
       unmapped: Math.max(0, input.totalCommonStocks - input.classifications.length),
-      withLiveSnapshot: stocks.length,
+      withLiveSnapshot: allLiveStocks.length,
     },
     liveBreadth: {
       down13In34Days: input.historicalMetrics.down13In34Days,
-      down4Percent: stocks.filter((stock) => stock.todayPercent <= -4).length,
+      down4Percent: allLiveStocks.filter((stock) => stock.todayPercent <= -4).length,
       flat: liveCounts.flat,
       green: liveCounts.up,
       historyEndDate: input.historicalMetrics.historyEndDate,
@@ -133,10 +134,28 @@ export function buildSectorBreadthSnapshot(input: {
       t2108: input.historicalMetrics.t2108,
       t2108Covered: input.historicalMetrics.t2108Covered,
       up13In34Days: input.historicalMetrics.up13In34Days,
-      up4Percent: stocks.filter((stock) => stock.todayPercent >= 4).length,
+      up4Percent: allLiveStocks.filter((stock) => stock.todayPercent >= 4).length,
     },
     loadedAt: input.loadedAt,
     sectors,
+    ungroupedStocks: sortedUngroupedStocks,
+  };
+}
+
+function stockFromSnapshot(
+  snapshot: NormalizedMarketSnapshot,
+  name: string,
+): SectorBreadthStock {
+  return {
+    lastUpdatedAt: snapshot.lastUpdatedAt,
+    name,
+    price: round(snapshot.price, 2),
+    symbol: snapshot.symbol,
+    todayPercent: round(
+      ((snapshot.price - snapshot.previousClose) / snapshot.previousClose) * 100,
+      2,
+    ),
+    volume: snapshot.volume,
   };
 }
 
