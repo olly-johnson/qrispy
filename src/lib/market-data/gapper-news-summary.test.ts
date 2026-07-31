@@ -64,6 +64,50 @@ describe("batchSummarizeGapperNews", () => {
     ]);
   });
 
+  it("merges earnings research sources into the visible source list", async () => {
+    const provider: NewsSummaryProvider = {
+      extract: vi.fn(async () => ({
+        ...extracted(),
+        researchSources: [
+          {
+            publishedUtc: "2026-06-16T10:00:00.000Z",
+            publisher: "Acme Investor Relations",
+            snippet: "Acme reported adjusted diluted EPS of $1.25.",
+            title: "Acme second-quarter results",
+            type: "company_filing" as const,
+            url: "https://investors.acme.test/q2-results",
+          },
+        ],
+      })),
+    };
+    const sources = [source("massive")];
+
+    const [result] = await batchSummarizeGapperNews({
+      provider,
+      requests: [
+        {
+          previousCloseAt: "2026-06-15T20:00:00.000Z",
+          sourceLayer: "massive",
+          sources,
+          symbol: "ACME",
+        },
+      ],
+    });
+
+    expect(result).toMatchObject({
+      sources: [
+        sources[0],
+        {
+          layer: "web",
+          publisher: "Acme Investor Relations",
+          title: "Acme second-quarter results",
+          url: "https://investors.acme.test/q2-results",
+        },
+      ],
+    });
+    expect(result).not.toHaveProperty("researchSources");
+  });
+
   it("preserves per-symbol extraction errors", async () => {
     const provider: NewsSummaryProvider = {
       extract: vi.fn(async ({ symbol }) => {
@@ -135,10 +179,21 @@ describe("batchSummarizeGapperNews", () => {
 });
 
 describe("createOpenAiNewsSummaryProvider", () => {
-  it("calls the Responses API with strict JSON and source-layer rules", async () => {
+  it("uses agentic web search with a strict earnings research protocol", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       new Response(
-        JSON.stringify({ output_text: JSON.stringify(extracted()) }),
+        JSON.stringify({
+          output_text: JSON.stringify({
+            ...extracted(),
+            earningsCalculation: {
+              currentAdjustedNetIncome: null,
+              currentDilutedShares: null,
+              priorYearAdjustedNetIncome: null,
+              priorYearDilutedShares: null,
+            },
+            researchSources: [],
+          }),
+        }),
         { status: 200 },
       ),
     );
@@ -159,9 +214,70 @@ describe("createOpenAiNewsSummaryProvider", () => {
     expect(body.model).toBe("gpt-4o-mini");
     expect(body.text.format.type).toBe("json_schema");
     expect(body.text.format.strict).toBe(true);
+    expect(body.tools).toEqual([{ type: "web_search" }]);
     expect(JSON.stringify(body)).toContain("Source layer: grok");
     expect(JSON.stringify(body)).toContain("social context");
     expect(JSON.stringify(body)).toContain("ACME source");
+    expect(JSON.stringify(body)).toContain("official investor-relations");
+    expect(JSON.stringify(body)).toContain("same fiscal quarter one year earlier");
+    expect(JSON.stringify(body)).toContain("consensus estimate");
+    expect(JSON.stringify(body)).toContain("Do not stop searching");
+    expect(
+      body.text.format.schema.properties.nextQuarterGuidance.properties.status
+        .enum,
+    ).toEqual([
+      "reported",
+      "not_reported",
+      "not_applicable",
+      "unverified",
+    ]);
+    expect(
+      body.text.format.schema.properties.nextQuarterGuidance.properties.eps
+        .properties,
+    ).toMatchObject({
+      high: expect.any(Object),
+      low: expect.any(Object),
+      priorYear: expect.any(Object),
+      value: expect.any(Object),
+    });
+  });
+
+  it("derives adjusted EPS from filing reconciliation inputs", async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          output_text: JSON.stringify({
+            ...extracted(),
+            earningsCalculation: {
+              currentAdjustedNetIncome: 1_250_000_000,
+              currentDilutedShares: 500_000_000,
+              priorYearAdjustedNetIncome: 900_000_000,
+              priorYearDilutedShares: 450_000_000,
+            },
+            researchSources: [],
+          }),
+        }),
+        { status: 200 },
+      ),
+    );
+    const provider = createOpenAiNewsSummaryProvider({
+      apiKey: "openai-key",
+      fetcher,
+    });
+
+    const result = await provider.extract({
+      model: "gpt-5.5",
+      previousCloseAt: "2026-06-15T20:00:00.000Z",
+      sourceLayer: "massive",
+      sources: [source("massive")],
+      symbol: "ACME",
+    });
+
+    expect(result.earnings.adjustedEps).toEqual({
+      actual: 2.5,
+      estimate: null,
+      priorYear: 2,
+    });
   });
 });
 
@@ -180,13 +296,15 @@ function extracted(): ExtractedGapperNews {
       revenue: { actual: null, estimate: null, priorYear: null },
     },
     fullYearGuidance: {
-      eps: { priorYear: null, value: null },
-      revenue: { priorYear: null, value: null },
+      eps: { high: null, low: null, priorYear: null, value: null },
+      revenue: { high: null, low: null, priorYear: null, value: null },
+      status: "not_applicable",
     },
     headline: "ACME is gapping up with AI infrastructure peers.",
     nextQuarterGuidance: {
-      eps: { priorYear: null, value: null },
-      revenue: { priorYear: null, value: null },
+      eps: { high: null, low: null, priorYear: null, value: null },
+      revenue: { high: null, low: null, priorYear: null, value: null },
+      status: "not_applicable",
     },
     notableNews: [],
   };

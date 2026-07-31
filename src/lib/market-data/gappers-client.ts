@@ -54,9 +54,12 @@ export type GappersNewsSummaryMetric = {
 export type GappersNewsSummaryGuidance = {
   eps: GappersNewsSummaryGuidanceMetric;
   revenue: GappersNewsSummaryGuidanceMetric;
+  status: "not_applicable" | "not_reported" | "reported" | "unverified";
 };
 
 export type GappersNewsSummaryGuidanceMetric = {
+  high: number | null;
+  low: number | null;
   priorYear: number | null;
   value: number | null;
 };
@@ -205,7 +208,7 @@ type LastSummaryResultsPayload = {
 };
 
 const SUMMARY_CACHE_NAMESPACE = "qrispy:gapper-news-summary:";
-const SUMMARY_CACHE_KEY_PREFIX = `${SUMMARY_CACHE_NAMESPACE}v5:`;
+const SUMMARY_CACHE_KEY_PREFIX = `${SUMMARY_CACHE_NAMESPACE}v6:`;
 const LAST_SUMMARY_RESULTS_KEY = `${SUMMARY_CACHE_KEY_PREFIX}last-results`;
 const EASTERN_TIME_ZONE = "America/New_York";
 
@@ -359,15 +362,27 @@ export function hasGappersSummaryEarningsOrGuidance(
     result.earnings.revenue.actual,
     result.earnings.revenue.estimate,
     result.earnings.revenue.priorYear,
+    result.nextQuarterGuidance.eps.low,
+    result.nextQuarterGuidance.eps.high,
     result.nextQuarterGuidance.eps.value,
     result.nextQuarterGuidance.eps.priorYear,
+    result.nextQuarterGuidance.revenue.low,
+    result.nextQuarterGuidance.revenue.high,
     result.nextQuarterGuidance.revenue.value,
     result.nextQuarterGuidance.revenue.priorYear,
+    result.fullYearGuidance.eps.low,
+    result.fullYearGuidance.eps.high,
     result.fullYearGuidance.eps.value,
     result.fullYearGuidance.eps.priorYear,
+    result.fullYearGuidance.revenue.low,
+    result.fullYearGuidance.revenue.high,
     result.fullYearGuidance.revenue.value,
     result.fullYearGuidance.revenue.priorYear,
-  ].some((value) => value != null);
+  ].some((value) => value != null) ||
+    result.nextQuarterGuidance.status === "not_reported" ||
+    result.fullYearGuidance.status === "not_reported" ||
+    result.nextQuarterGuidance.status === "unverified" ||
+    result.fullYearGuidance.status === "unverified";
 }
 
 export function formatGappersSummaryEarningsLines(
@@ -392,12 +407,10 @@ export function formatGappersSummaryEarningsLines(
       result.earnings.revenue.estimate,
       1,
     )}`,
-    `Guidance Next Quarter: EPS ${formatGuidanceYoY(result.nextQuarterGuidance.eps)} / Rev ${formatGuidanceYoY(
-      result.nextQuarterGuidance.revenue,
+    `Guidance Next Quarter: ${formatGuidance(
+      result.nextQuarterGuidance,
     )}`,
-    `Full Year Guidance: ${formatGuidanceYoY(result.fullYearGuidance.eps)} / ${formatGuidanceYoY(
-      result.fullYearGuidance.revenue,
-    )}`,
+    `Full Year Guidance: ${formatGuidance(result.fullYearGuidance)}`,
   ];
 }
 
@@ -496,14 +509,77 @@ function formatChangePercentOrNa(
   return `${formatPercentNumber(changePercent, decimals)}%`;
 }
 
-function formatGuidanceYoY(metric: GappersNewsSummaryGuidanceMetric) {
-  const changePercent = calculateChangePercent(metric.value, metric.priorYear);
-
-  if (changePercent == null) {
-    return "NA";
+function formatGuidance(guidance: GappersNewsSummaryGuidance) {
+  if (guidance.status === "not_reported") {
+    return "Not reported";
+  }
+  if (guidance.status === "unverified") {
+    return "Could not verify";
+  }
+  if (guidance.status === "not_applicable") {
+    return "Not applicable";
   }
 
-  return `${formatPercentNumber(changePercent, 0)}% YoY`;
+  return `EPS ${formatGuidanceMetric(guidance.eps, "eps")} / Rev ${formatGuidanceMetric(
+    guidance.revenue,
+    "revenue",
+  )}`;
+}
+
+function formatGuidanceMetric(
+  metric: GappersNewsSummaryGuidanceMetric,
+  kind: "eps" | "revenue",
+) {
+  const midpoint = guidanceMidpoint(metric);
+  const formattedValue = formatGuidanceValue(metric, kind);
+
+  if (!formattedValue) {
+    return "Not provided";
+  }
+
+  const changePercent = calculateChangePercent(midpoint, metric.priorYear);
+
+  if (changePercent == null) {
+    return `${formattedValue} / YoY NA`;
+  }
+
+  return `${formattedValue} / YoY ${formatPercentNumber(changePercent, 0)}%`;
+}
+
+function guidanceMidpoint(metric: GappersNewsSummaryGuidanceMetric) {
+  if (metric.value != null) {
+    return metric.value;
+  }
+  if (metric.low != null && metric.high != null) {
+    return (metric.low + metric.high) / 2;
+  }
+
+  return metric.low ?? metric.high;
+}
+
+function formatGuidanceValue(
+  metric: GappersNewsSummaryGuidanceMetric,
+  kind: "eps" | "revenue",
+) {
+  const formatValue =
+    kind === "eps"
+      ? (value: number) => formatCurrencyOrNa(value, 2)
+      : (value: number) => formatLargeCurrencyOrNa(value);
+
+  if (metric.low != null && metric.high != null) {
+    return `${formatValue(metric.low)}–${formatValue(metric.high)}`;
+  }
+  if (metric.value != null) {
+    return formatValue(metric.value);
+  }
+  if (metric.low != null) {
+    return `at least ${formatValue(metric.low)}`;
+  }
+  if (metric.high != null) {
+    return `up to ${formatValue(metric.high)}`;
+  }
+
+  return null;
 }
 
 function calculateChangePercent(

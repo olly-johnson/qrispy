@@ -11,6 +11,25 @@ export type NewsSummaryModelSelection = {
 };
 
 export type NewsSummaryConfidence = "high" | "low" | "medium";
+export type GuidanceStatus =
+  | "not_applicable"
+  | "not_reported"
+  | "reported"
+  | "unverified";
+
+export type GapperEarningsResearchSource = {
+  publishedUtc: string | null;
+  publisher: string | null;
+  snippet: string | null;
+  title: string;
+  type:
+    | "company_filing"
+    | "company_release"
+    | "consensus"
+    | "earnings_call"
+    | "prior_year_report";
+  url: string;
+};
 
 export type ExtractedGapperNews = {
   catalysts: Array<{ sourceIds: string[]; summary: string; type: string }>;
@@ -31,14 +50,18 @@ export type ExtractedGapperNews = {
   headline: string;
   nextQuarterGuidance: GapperGuidanceMetrics;
   notableNews: string[];
+  researchSources?: GapperEarningsResearchSource[];
 };
 
 export type GapperGuidanceMetrics = {
   eps: GapperGuidanceMetric;
   revenue: GapperGuidanceMetric;
+  status: GuidanceStatus;
 };
 
 export type GapperGuidanceMetric = {
+  high: number | null;
+  low: number | null;
   priorYear: number | null;
   value: number | null;
 };
@@ -54,7 +77,7 @@ export type NewsSummaryProvider = {
 };
 
 export type NewsSummaryResult =
-  | (ExtractedGapperNews & {
+  | (Omit<ExtractedGapperNews, "researchSources"> & {
       sourceLayer: Exclude<GapperNewsSourceLayer, "none">;
       sources: NormalizedGapperNewsSource[];
       status: "success";
@@ -133,11 +156,12 @@ export async function batchSummarizeGapperNews({
 
       try {
         const extracted = await provider.extract({ ...request, model });
+        const { researchSources = [], ...summary } = extracted;
 
         return {
-          ...extracted,
+          ...summary,
           sourceLayer: request.sourceLayer,
-          sources: request.sources,
+          sources: mergeResearchSources(request.sources, researchSources),
           status: "success" as const,
           symbol: request.symbol,
         };
@@ -172,12 +196,27 @@ export function createOpenAiNewsSummaryProvider({
                     "Extract market-moving news catalysts as JSON.",
                     "Return a one-sentence headline answering why the stock is gapping today.",
                     "Return one to three material catalysts.",
-                    "Use only the supplied sources.",
-                    "Do not infer missing numbers.",
+                    "Use the supplied sources for today's catalyst. Catalyst sourceIds must refer only to supplied source IDs.",
+                    "First decide whether the supplied sources describe a new quarterly or annual earnings report published after the previous-close cutoff.",
+                    "If this is a new earnings report, you MUST use web search to research the earnings fields before returning JSON.",
+                    "Do not stop searching after the first article or when a source omits a field.",
+                    "Find the current official investor-relations earnings release or SEC 8-K/10-Q/10-K filing, including its non-GAAP reconciliation.",
+                    "Find the official report for the same fiscal quarter one year earlier; never substitute the immediately preceding quarter.",
+                    "Find a credible same-period consensus estimate source for adjusted EPS and revenue.",
+                    "Search the earnings release, filed exhibits, prepared remarks, and earnings-call transcript for next-quarter and full-year guidance.",
+                    "Prefer company filings and releases for actuals, prior-year values, and guidance. Use third-party sources only for consensus estimates or when they faithfully quote the company.",
+                    "Populate researchSources with every filing, company release, prior-year report, call transcript, and consensus page used for earnings fields.",
+                    "For adjusted EPS, use diluted non-GAAP/adjusted EPS on the basis used by consensus.",
+                    "If adjusted diluted EPS is not stated but adjusted net income and the applicable diluted weighted-average share count are stated in company materials, return those inputs in earningsCalculation so the app can calculate EPS.",
+                    "Never calculate adjusted EPS from GAAP net income.",
+                    "Return null only after the required searches cannot establish a numeric field. Never invent a number.",
                     "Return null for unavailable numeric fields.",
                     "Return reported revenue values as raw US dollars, not millions or billions.",
-                    "For nextQuarterGuidance and fullYearGuidance, return raw guidance values and their prior-year comparable values only. Do not calculate YoY percentages.",
-                    "Leave guidance priorYear null when the supplied sources do not include a comparable prior-year value.",
+                    "For point guidance, set value and leave low/high null. For range guidance, set low/high and leave value null. Monetary revenue guidance must be raw US dollars.",
+                    "Set guidance status to reported when company materials give quantitative guidance.",
+                    "Set guidance status to not_reported when the authoritative current release, prepared remarks, or earnings call were located and reviewed but contain no quantitative guidance, including when management explicitly withholds guidance.",
+                    "Set guidance status to unverified only when authoritative current materials could not be located or reviewed well enough to determine whether guidance was given, and not_applicable when there is no new earnings report.",
+                    "For guidance priorYear, use the comparable point or range midpoint from the same fiscal period one year earlier when available.",
                     "The app calculates YoY and beat percentages; do not put percentage strings in numeric fields.",
                     "Use confidence to express uncertainty instead of inventing facts.",
                     "When sourceLayer is grok, treat Grok/X context as social context unless it links to credible sources.",
@@ -201,6 +240,7 @@ export function createOpenAiNewsSummaryProvider({
               type: "json_schema",
             },
           },
+          tools: [{ type: "web_search" }],
         }),
         headers: {
           authorization: `Bearer ${apiKey}`,
@@ -221,12 +261,15 @@ export function createOpenAiNewsSummaryProvider({
         throw new Error("OpenAI news summary response did not include text output");
       }
 
-      return JSON.parse(outputText) as ExtractedGapperNews;
+      return normalizeOpenAiEarningsExtraction(
+        JSON.parse(outputText) as OpenAiEarningsExtraction,
+      );
     },
   };
 }
 
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] };
+const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] };
 
 const NEWS_SUMMARY_JSON_SCHEMA = {
   additionalProperties: false,
@@ -254,19 +297,69 @@ const NEWS_SUMMARY_JSON_SCHEMA = {
       required: ["adjustedEps", "revenue"],
       type: "object",
     },
+    earningsCalculation: {
+      additionalProperties: false,
+      properties: {
+        currentAdjustedNetIncome: nullableNumber,
+        currentDilutedShares: nullableNumber,
+        priorYearAdjustedNetIncome: nullableNumber,
+        priorYearDilutedShares: nullableNumber,
+      },
+      required: [
+        "currentAdjustedNetIncome",
+        "currentDilutedShares",
+        "priorYearAdjustedNetIncome",
+        "priorYearDilutedShares",
+      ],
+      type: "object",
+    },
     fullYearGuidance: guidanceSchema(),
     headline: { type: "string" },
     nextQuarterGuidance: guidanceSchema(),
     notableNews: { items: { type: "string" }, type: "array" },
+    researchSources: {
+      items: {
+        additionalProperties: false,
+        properties: {
+          publishedUtc: nullableString,
+          publisher: nullableString,
+          snippet: nullableString,
+          title: { type: "string" },
+          type: {
+            enum: [
+              "company_filing",
+              "company_release",
+              "consensus",
+              "earnings_call",
+              "prior_year_report",
+            ],
+            type: "string",
+          },
+          url: { type: "string" },
+        },
+        required: [
+          "publishedUtc",
+          "publisher",
+          "snippet",
+          "title",
+          "type",
+          "url",
+        ],
+        type: "object",
+      },
+      type: "array",
+    },
   },
   required: [
     "catalysts",
     "confidence",
     "earnings",
+    "earningsCalculation",
     "fullYearGuidance",
     "headline",
     "nextQuarterGuidance",
     "notableNews",
+    "researchSources",
   ],
   type: "object",
 };
@@ -290,8 +383,17 @@ function guidanceSchema() {
     properties: {
       eps: guidanceMetricSchema(),
       revenue: guidanceMetricSchema(),
+      status: {
+        enum: [
+          "reported",
+          "not_reported",
+          "not_applicable",
+          "unverified",
+        ],
+        type: "string",
+      },
     },
-    required: ["eps", "revenue"],
+    required: ["eps", "revenue", "status"],
     type: "object",
   };
 }
@@ -300,12 +402,99 @@ function guidanceMetricSchema() {
   return {
     additionalProperties: false,
     properties: {
+      high: nullableNumber,
+      low: nullableNumber,
       priorYear: nullableNumber,
       value: nullableNumber,
     },
-    required: ["priorYear", "value"],
+    required: ["high", "low", "priorYear", "value"],
     type: "object",
   };
+}
+
+type OpenAiEarningsExtraction = ExtractedGapperNews & {
+  earningsCalculation: {
+    currentAdjustedNetIncome: number | null;
+    currentDilutedShares: number | null;
+    priorYearAdjustedNetIncome: number | null;
+    priorYearDilutedShares: number | null;
+  };
+  researchSources: GapperEarningsResearchSource[];
+};
+
+function normalizeOpenAiEarningsExtraction(
+  extracted: OpenAiEarningsExtraction,
+): ExtractedGapperNews {
+  const { earningsCalculation, ...summary } = extracted;
+  const adjustedEps = summary.earnings.adjustedEps;
+
+  return {
+    ...summary,
+    earnings: {
+      ...summary.earnings,
+      adjustedEps: {
+        ...adjustedEps,
+        actual:
+          adjustedEps.actual ??
+          calculatePerShare(
+            earningsCalculation.currentAdjustedNetIncome,
+            earningsCalculation.currentDilutedShares,
+          ),
+        priorYear:
+          adjustedEps.priorYear ??
+          calculatePerShare(
+            earningsCalculation.priorYearAdjustedNetIncome,
+            earningsCalculation.priorYearDilutedShares,
+          ),
+      },
+    },
+  };
+}
+
+function calculatePerShare(
+  adjustedNetIncome: number | null,
+  dilutedShares: number | null,
+) {
+  if (
+    adjustedNetIncome == null ||
+    dilutedShares == null ||
+    dilutedShares <= 0
+  ) {
+    return null;
+  }
+
+  return adjustedNetIncome / dilutedShares;
+}
+
+function mergeResearchSources(
+  sources: NormalizedGapperNewsSource[],
+  researchSources: GapperEarningsResearchSource[],
+) {
+  const merged = [...sources];
+  const knownUrls = new Set(
+    sources
+      .map((source) => source.url)
+      .filter((url): url is string => typeof url === "string"),
+  );
+
+  for (const [index, source] of researchSources.entries()) {
+    if (!source.url || knownUrls.has(source.url)) {
+      continue;
+    }
+
+    knownUrls.add(source.url);
+    merged.push({
+      id: `research:${index}:${source.url}`,
+      layer: "web",
+      publishedUtc: source.publishedUtc,
+      publisher: source.publisher,
+      snippet: source.snippet,
+      title: source.title,
+      url: source.url,
+    });
+  }
+
+  return merged;
 }
 
 function extractOpenAiResponseText(payload: unknown) {
