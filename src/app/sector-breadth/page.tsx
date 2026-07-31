@@ -105,6 +105,9 @@ async function loadSectorBreadth() {
         historicalMetrics,
         loadedAt: loadedAt.toISOString(),
         snapshots: normalizedSnapshots,
+        stockNames: Object.fromEntries(
+          [...universe.entries()].map(([symbol, stock]) => [symbol, stock.name]),
+        ),
         totalCommonStocks: universe.size,
       }),
     };

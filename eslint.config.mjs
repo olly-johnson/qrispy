@@ -9,9 +9,12 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    ".worktrees/**",
+    ".codex-logs/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "supabase/.temp/**",
   ]),
 ]);
 
