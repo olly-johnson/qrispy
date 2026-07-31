@@ -24,7 +24,6 @@ export type HighLowIndustryGroup = {
   name: string;
   sector: DisplaySectorName;
   stocks: SectorBreadthStock[];
-  totalVolume: number;
 };
 
 export type HighLowSide = {
@@ -190,11 +189,9 @@ function groupStocks(
       name: item.industry,
       sector: item.sector,
       stocks: [],
-      totalVolume: 0,
     };
 
     group.stocks.push(item.stock);
-    group.totalVolume += item.stock.volume;
     groups.set(key, group);
   }
 
@@ -211,9 +208,9 @@ function groupStocks(
     }))
     .sort(
       (left, right) =>
+        right.stocks.length - left.stocks.length ||
         Number(right.name === "Ungrouped") -
           Number(left.name === "Ungrouped") ||
-        right.totalVolume - left.totalVolume ||
         left.name.localeCompare(right.name),
     );
 }

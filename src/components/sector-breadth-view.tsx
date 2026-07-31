@@ -212,7 +212,7 @@ function IndustryGroup({
             isHigh ? "text-sky-400" : "text-rose-400"
           }`}
         >
-          {group.stocks.length} {group.stocks.length === 1 ? "stock" : "stocks"}
+          {formatHitCount(group.stocks.length)}
         </span>
       </div>
       <div className="flex flex-wrap gap-1">
@@ -267,6 +267,10 @@ export function emptyColumnMessage(direction: "highs" | "lows") {
 
 export function formatMoverValue(value: number) {
   return `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
+export function formatHitCount(value: number) {
+  return `${value.toLocaleString("en-US")} ${value === 1 ? "hit" : "hits"}`;
 }
 
 function formatCompact(value: number) {

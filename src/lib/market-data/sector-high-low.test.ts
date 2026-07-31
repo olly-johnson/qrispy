@@ -77,6 +77,12 @@ describe("buildHighLowBoard", () => {
           "SERVICES-PREPACKAGED SOFTWARE",
         ),
         classification(
+          "APP2",
+          "Second Application Co",
+          "Information Technology",
+          "SERVICES-PREPACKAGED SOFTWARE",
+        ),
+        classification(
           "CHIP",
           "Chip Co",
           "Information Technology",
@@ -88,6 +94,7 @@ describe("buildHighLowBoard", () => {
       loadedAt: "2026-07-30T14:00:00.000Z",
       snapshots: [
         marketSnapshot("APP", 110, 100, 100_000),
+        marketSnapshot("APP2", 104, 100, 10_000),
         marketSnapshot("CHIP", 105, 100, 200_000),
         marketSnapshot("BANK", 94, 100, 25_000),
         marketSnapshot("MISS", 92, 100, 20_000),
@@ -97,19 +104,20 @@ describe("buildHighLowBoard", () => {
         MISS: "Missing Industries",
         QUIET: "Quiet Co",
       },
-      totalCommonStocks: 5,
+      totalCommonStocks: 6,
     });
 
     const board = buildHighLowBoard(snapshot, "All sectors");
 
-    expect(board.highs.count).toBe(2);
+    expect(board.highs.count).toBe(3);
     expect(board.lows.count).toBe(2);
-    expect(board.highs.percent).toBe(50);
-    expect(board.lows.percent).toBe(50);
+    expect(board.highs.percent).toBe(60);
+    expect(board.lows.percent).toBe(40);
     expect(board.highs.groups.map((group) => group.name)).toEqual([
-      "Semiconductors",
       "Software - Application",
+      "Semiconductors",
     ]);
+    expect(board.highs.groups.map((group) => group.stocks.length)).toEqual([2, 1]);
     expect(board.lows.groups.map((group) => group.name)).toEqual([
       "Ungrouped",
       "Commercial Banks",

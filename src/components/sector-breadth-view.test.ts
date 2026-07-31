@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   boardLabels,
   emptyColumnMessage,
+  formatHitCount,
   formatMoverValue,
 } from "./sector-breadth-view";
 
@@ -14,6 +15,11 @@ describe("sector high/low board presentation", () => {
   it("formats ticker-chip moves consistently", () => {
     expect(formatMoverValue(8.236)).toBe("+8.24%");
     expect(formatMoverValue(-8)).toBe("-8.00%");
+  });
+
+  it("labels industry totals as hits", () => {
+    expect(formatHitCount(1)).toBe("1 hit");
+    expect(formatHitCount(24)).toBe("24 hits");
   });
 
   it("provides side-specific empty states", () => {
