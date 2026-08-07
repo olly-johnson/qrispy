@@ -1,10 +1,12 @@
-import { ChevronRight } from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { ArrowRight } from "lucide-react";
 
-import { updateTradeStopLoss } from "@/app/actions";
 import { AppShell } from "@/components/app-shell";
 import { formatMoney } from "@/components/format";
 import { requireUser } from "@/lib/auth/session";
 import { getDashboardData } from "@/lib/app-data";
+import { dashboardPositionTradeHref } from "@/lib/positions/display";
 
 export const dynamic = "force-dynamic";
 
@@ -26,61 +28,42 @@ export default async function PositionsPage() {
             <div className="px-4 py-3 text-right">Unrealized</div>
           </div>
           <div className="divide-y divide-white/10">
-            {data.positions.map((position) =>
-              position.stopGroups.length > 0 ? (
-                <details className="group" key={position.id}>
-                  <summary className="grid cursor-pointer grid-cols-[44px_minmax(100px,1fr)_minmax(110px,0.8fr)_minmax(120px,0.9fr)_minmax(140px,1fr)_minmax(130px,0.9fr)] list-none items-center hover:bg-white/[0.03] [&::-webkit-details-marker]:hidden">
-                    <div className="px-4 py-3 text-zinc-500">
-                      <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />
-                    </div>
-                    <div className="px-4 py-3 font-mono text-cyan-200">
-                      {position.symbol}
-                    </div>
-                    <div className="px-4 py-3 text-right font-mono">
-                      {position.quantity}
-                    </div>
-                    <div className="px-4 py-3 text-right font-mono">
-                      {formatMoney(position.averagePrice)}
-                    </div>
-                    <div className="px-4 py-3 text-right font-mono">
-                      {formatMoney(position.marketValue)}
-                    </div>
-                    <div
-                      className={`px-4 py-3 text-right font-mono ${pnlClass(position.stopUnrealizedPnl)}`}
-                    >
-                      {formatMoney(position.stopUnrealizedPnl)}
-                    </div>
-                  </summary>
-                  <div className="bg-black/20 px-4 pb-4">
-                    <StopGroupsTable position={position} />
-                  </div>
-                </details>
-              ) : (
+            {data.positions.map((position) => {
+              const href = dashboardPositionTradeHref(position);
+
+              return (
                 <div
-                  className="grid grid-cols-[44px_minmax(100px,1fr)_minmax(110px,0.8fr)_minmax(120px,0.9fr)_minmax(140px,1fr)_minmax(130px,0.9fr)] items-center"
+                  className={`grid grid-cols-[44px_minmax(100px,1fr)_minmax(110px,0.8fr)_minmax(120px,0.9fr)_minmax(140px,1fr)_minmax(130px,0.9fr)] items-center ${
+                    href ? "hover:bg-white/[0.03]" : ""
+                  }`}
                   key={position.id}
                 >
-                  <div className="px-4 py-3" />
-                  <div className="px-4 py-3 font-mono text-cyan-200">
+                  <PositionCell href={href}>
+                    {href ? (
+                      <ArrowRight className="h-4 w-4 text-zinc-500" aria-hidden="true" />
+                    ) : null}
+                  </PositionCell>
+                  <PositionCell className="font-mono text-cyan-200" href={href}>
                     {position.symbol}
-                  </div>
-                  <div className="px-4 py-3 text-right font-mono">
+                  </PositionCell>
+                  <PositionCell className="text-right font-mono" href={href}>
                     {position.quantity}
-                  </div>
-                  <div className="px-4 py-3 text-right font-mono">
+                  </PositionCell>
+                  <PositionCell className="text-right font-mono" href={href}>
                     {formatMoney(position.averagePrice)}
-                  </div>
-                  <div className="px-4 py-3 text-right font-mono">
+                  </PositionCell>
+                  <PositionCell className="text-right font-mono" href={href}>
                     {formatMoney(position.marketValue)}
-                  </div>
-                  <div
-                    className={`px-4 py-3 text-right font-mono ${pnlClass(position.stopUnrealizedPnl)}`}
+                  </PositionCell>
+                  <PositionCell
+                    className={`text-right font-mono ${pnlClass(position.stopUnrealizedPnl)}`}
+                    href={href}
                   >
                     {formatMoney(position.stopUnrealizedPnl)}
-                  </div>
+                  </PositionCell>
                 </div>
-              ),
-            )}
+              );
+            })}
             {data.positions.length === 0 ? (
               <div className="px-4 py-8 text-zinc-500">
                 No current positions have been synced.
@@ -93,83 +76,26 @@ export default async function PositionsPage() {
   );
 }
 
-function StopGroupsTable({
-  position,
+function PositionCell({
+  children,
+  className = "",
+  href,
 }: {
-  position: Awaited<ReturnType<typeof getDashboardData>>["positions"][number];
+  children: ReactNode;
+  className?: string;
+  href: string | null;
 }) {
-  return (
-    <div className="overflow-hidden rounded-md border border-white/10">
-      <table className="w-full min-w-[760px] text-xs">
-        <thead className="bg-white/[0.035] uppercase tracking-[0.12em] text-zinc-500">
-          <tr>
-            <th className="px-3 py-2 text-left">Entry date</th>
-            <th className="px-3 py-2 text-left">Direction</th>
-            <th className="px-3 py-2 text-right">Quantity</th>
-            <th className="px-3 py-2 text-right">Entry</th>
-            <th className="px-3 py-2 text-right">Stop loss</th>
-            <th className="px-3 py-2 text-right">Unrealised at stop</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-white/10">
-          {position.stopGroups.map((group) => (
-            <tr key={group.id}>
-              <td className="px-3 py-2 font-mono text-zinc-300">
-                {formatEntryDate(group.entryDate)}
-              </td>
-              <td className="px-3 py-2 font-mono text-zinc-300">
-                {group.direction}
-              </td>
-              <td className="px-3 py-2 text-right font-mono">
-                {group.quantity ?? "--"}
-              </td>
-              <td className="px-3 py-2 text-right font-mono">
-                {formatMoney(group.avgEntryPrice)}
-              </td>
-              <td className="px-3 py-2">
-                <form
-                  action={updateTradeStopLoss.bind(null, group.id)}
-                  className="ml-auto flex max-w-44 items-center justify-end gap-2"
-                >
-                  <input
-                    aria-label={`${position.symbol} ${group.entryDate} stop loss`}
-                    className="h-8 w-24 rounded-md border border-white/10 bg-black/30 px-2 text-right font-mono text-sm text-zinc-100 outline-none focus:border-cyan-300"
-                    defaultValue={group.stopLossPrice ?? ""}
-                    inputMode="decimal"
-                    min="0"
-                    name="stopLoss"
-                    required
-                    step="0.0001"
-                    type="number"
-                  />
-                  <button
-                    className="h-8 rounded-md bg-cyan-300 px-3 text-xs font-semibold text-zinc-950 hover:bg-cyan-200"
-                    type="submit"
-                  >
-                    Save
-                  </button>
-                </form>
-              </td>
-              <td
-                className={`px-3 py-2 text-right font-mono ${pnlClass(group.stopUnrealizedPnl)}`}
-              >
-                {formatMoney(group.stopUnrealizedPnl)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+  const cellClassName = `block px-4 py-3 ${className}`;
 
-function formatEntryDate(value: string) {
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${value}T00:00:00.000Z`));
+  if (!href) {
+    return <span className={cellClassName}>{children}</span>;
+  }
+
+  return (
+    <Link className={cellClassName} href={href}>
+      {children}
+    </Link>
+  );
 }
 
 function pnlClass(value: number | null) {
