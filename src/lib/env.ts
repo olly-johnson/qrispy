@@ -42,6 +42,24 @@ export type NewsSummaryXConfig =
   | { bearerToken: string; enabled: true }
   | { enabled: false };
 
+export type GeminiStockResearchConfig = {
+  apiKey: string;
+  model: string;
+};
+
+export function getGeminiStockResearchConfig(): GeminiStockResearchConfig | null {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+
+  if (!apiKey) {
+    return null;
+  }
+
+  return {
+    apiKey,
+    model: process.env.GEMINI_STOCK_RESEARCH_MODEL ?? "gemini-3.6-flash",
+  };
+}
+
 export function getPublicSupabaseConfig(): PublicSupabaseConfig | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

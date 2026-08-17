@@ -2,7 +2,12 @@ import type { GappersRow } from "./gappers";
 import { isUsEquityTradingDay } from "./us-equity-calendar";
 
 export type GappersSummaryRequest = {
+  activeVolume?: number;
+  companyName?: string;
+  gapPercent?: number;
+  previousClose?: number;
   previousCloseAt: string;
+  price?: number;
   symbol: string;
 };
 
@@ -13,21 +18,37 @@ export type GappersNewsSummaryResult =
         summary: string;
         type: string;
       }>;
+      caution?: string | null;
+      companyName?: string | null;
       confidence: "high" | "low" | "medium";
       earnings: {
         adjustedEps: GappersNewsSummaryMetric;
         revenue: GappersNewsSummaryMetric;
       };
+      earningsPeriod?: {
+        fiscalQuarter: string | null;
+        fiscalYear: string | null;
+        releaseDate: string | null;
+      };
+      exchange?: string | null;
       fullYearGuidance: GappersNewsSummaryGuidance;
       headline: string;
+      interpretation?: string | null;
       nextQuarterGuidance: GappersNewsSummaryGuidance;
       notableNews: string[];
+      retrievedAtUtc?: string;
       sourceLayer: "grok" | "marketaux" | "massive" | "web" | "x";
       sources: GappersNewsSummarySource[];
       status: "success";
       symbol: string;
     }
   | { message: string; sourceLayer: "none"; status: "no_news"; symbol: string }
+  | {
+      message: string;
+      sourceLayer: "none";
+      status: "inconclusive";
+      symbol: string;
+    }
   | {
       error: string;
       sourceLayer: "grok" | "marketaux" | "massive" | "none" | "web" | "x";
@@ -152,7 +173,12 @@ export function buildGappersSummaryRequests(
   return rows
     .filter((row) => selectedSymbols.has(row.symbol))
     .map((row) => ({
+      activeVolume: row.activeVolume,
+      companyName: row.name,
+      gapPercent: row.gapPercent,
+      previousClose: row.previousClose,
       previousCloseAt: row.previousCloseAt,
+      price: row.price,
       symbol: row.symbol,
     }));
 }
@@ -208,7 +234,7 @@ type LastSummaryResultsPayload = {
 };
 
 const SUMMARY_CACHE_NAMESPACE = "qrispy:gapper-news-summary:";
-const SUMMARY_CACHE_KEY_PREFIX = `${SUMMARY_CACHE_NAMESPACE}v6:`;
+const SUMMARY_CACHE_KEY_PREFIX = `${SUMMARY_CACHE_NAMESPACE}v7:`;
 const LAST_SUMMARY_RESULTS_KEY = `${SUMMARY_CACHE_KEY_PREFIX}last-results`;
 const EASTERN_TIME_ZONE = "America/New_York";
 
@@ -470,7 +496,7 @@ function isGappersSummaryCacheFresh({
 
 function formatCurrencyOrNa(value: number | null, decimals: number) {
   if (value == null) {
-    return "NA";
+    return "N/A";
   }
 
   return new Intl.NumberFormat("en-US", {
@@ -483,7 +509,7 @@ function formatCurrencyOrNa(value: number | null, decimals: number) {
 
 function formatLargeCurrencyOrNa(value: number | null) {
   if (value == null) {
-    return "NA";
+    return "N/A";
   }
   if (Math.abs(value) >= 1_000_000_000) {
     return `$${trimSummaryNumber(value / 1_000_000_000)}B`;
@@ -503,7 +529,7 @@ function formatChangePercentOrNa(
   const changePercent = calculateChangePercent(actual, baseline);
 
   if (changePercent == null) {
-    return "NA";
+    return "N/A";
   }
 
   return `${formatPercentNumber(changePercent, decimals)}%`;
@@ -534,13 +560,13 @@ function formatGuidanceMetric(
   const formattedValue = formatGuidanceValue(metric, kind);
 
   if (!formattedValue) {
-    return "Not provided";
+    return "N/A";
   }
 
   const changePercent = calculateChangePercent(midpoint, metric.priorYear);
 
   if (changePercent == null) {
-    return `${formattedValue} / YoY NA`;
+    return `${formattedValue} / YoY N/A`;
   }
 
   return `${formattedValue} / YoY ${formatPercentNumber(changePercent, 0)}%`;
@@ -606,7 +632,7 @@ function formatPercentNumber(value: number, decimals: number) {
 
 function trimSummaryNumber(value: number) {
   return new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: 2,
+    maximumFractionDigits: 3,
     minimumFractionDigits: 0,
   }).format(value);
 }
