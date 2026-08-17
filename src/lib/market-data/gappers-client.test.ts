@@ -63,7 +63,12 @@ describe("buildGappersSummaryRequests", () => {
       buildGappersSummaryRequests(rows, new Set(["IETF", "MISS"])),
     ).toEqual([
       {
+        activeVolume: 10_000,
+        companyName: "IETF",
+        gapPercent: 8,
+        previousClose: 1,
         previousCloseAt: "2026-06-03T20:00:00.000Z",
+        price: 4,
         symbol: "IETF",
       },
     ]);
@@ -221,8 +226,58 @@ describe("gapper summary cache", () => {
         },
       }).slice(2),
     ).toEqual([
-      "Guidance Next Quarter: EPS $1.25 / YoY NA / Rev Not provided",
-      "Full Year Guidance: EPS Not provided / Rev $200B / YoY NA",
+      "Guidance Next Quarter: EPS $1.25 / YoY N/A / Rev N/A",
+      "Full Year Guidance: EPS N/A / Rev $200B / YoY N/A",
+    ]);
+  });
+
+  it("renders every unavailable earnings value as N/A", () => {
+    expect(formatGappersSummaryEarningsLines(structuredResult())).toEqual([
+      "Adjusted EPS N/A / YoY N/A / Beat N/A",
+      "Rev N/A / YoY N/A / Beat N/A",
+      "Guidance Next Quarter: Not applicable",
+      "Full Year Guidance: Not applicable",
+    ]);
+  });
+
+  it("matches the verified CRGO earnings snapshot units and calculations", () => {
+    expect(
+      formatGappersSummaryEarningsLines({
+        ...structuredResult(),
+        earnings: {
+          adjustedEps: { actual: -0.04, estimate: null, priorYear: -0.05 },
+          revenue: {
+            actual: 7_691_000,
+            estimate: 7_445_000,
+            priorYear: 7_467_000,
+          },
+        },
+        fullYearGuidance: {
+          eps: { high: null, low: null, priorYear: null, value: null },
+          revenue: {
+            high: 31_000_000,
+            low: 30_400_000,
+            priorYear: 29_500_000,
+            value: null,
+          },
+          status: "reported",
+        },
+        nextQuarterGuidance: {
+          eps: { high: null, low: null, priorYear: null, value: null },
+          revenue: {
+            high: 7_800_000,
+            low: 7_700_000,
+            priorYear: 7_650_000,
+            value: null,
+          },
+          status: "reported",
+        },
+      }),
+    ).toEqual([
+      "Adjusted EPS -$0.04 / YoY 20% / Beat N/A",
+      "Rev $7.691M / YoY 3% / Beat 3.3%",
+      "Guidance Next Quarter: EPS N/A / Rev $7.7M–$7.8M / YoY 1%",
+      "Full Year Guidance: EPS N/A / Rev $30.4M–$31M / YoY 4%",
     ]);
   });
 

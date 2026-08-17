@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  getGeminiStockResearchConfig,
   getMarketContextConfig,
   getNewsSummaryGrokConfig,
   getNewsSummaryLlmConfig,
@@ -8,6 +9,39 @@ import {
   getNewsSummaryWebSearchConfig,
   getNewsSummaryXConfig,
 } from "./env";
+
+describe("getGeminiStockResearchConfig", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("uses the Gemini key and stable research model", () => {
+    vi.stubEnv("GEMINI_API_KEY", "gemini-key");
+
+    expect(getGeminiStockResearchConfig()).toEqual({
+      apiKey: "gemini-key",
+      model: "gemini-3.6-flash",
+    });
+  });
+
+  it("supports an explicit Gemini model and GOOGLE_API_KEY alias", () => {
+    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("GOOGLE_API_KEY", "google-key");
+    vi.stubEnv("GEMINI_STOCK_RESEARCH_MODEL", "gemini-3.5-flash");
+
+    expect(getGeminiStockResearchConfig()).toEqual({
+      apiKey: "google-key",
+      model: "gemini-3.5-flash",
+    });
+  });
+
+  it("returns null when Gemini is not configured", () => {
+    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("GOOGLE_API_KEY", "");
+
+    expect(getGeminiStockResearchConfig()).toBeNull();
+  });
+});
 
 describe("getMarketContextConfig", () => {
   afterEach(() => {

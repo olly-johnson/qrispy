@@ -1,36 +1,22 @@
 import { getCurrentUser } from "@/lib/auth/session";
+import { getGeminiStockResearchConfig } from "@/lib/env";
 import {
-  getNewsSummaryGrokConfig,
-  getNewsSummaryLlmConfig,
-  getNewsSummaryMarketauxConfig,
-  getNewsSummaryWebSearchConfig,
-} from "@/lib/env";
-import {
-  batchSummarizeGapperNews,
-  createOpenAiNewsSummaryProvider,
-  resolveNewsSummaryModel,
-} from "@/lib/market-data/gapper-news-summary";
-import {
-  collectGapperNewsSources,
-  createGrokNewsSearchProvider,
-  createMarketauxNewsSearchProvider,
-  createOpenAiWebNewsSearchProvider,
-} from "@/lib/market-data/gapper-news-sources";
-import { createMassiveMarketDataProvider } from "@/lib/market-data/massive";
+  createGeminiStockResearchProvider,
+  researchGappersWithGemini,
+  type GapperStockResearchRequest,
+} from "@/lib/market-data/gapper-stock-research";
 
 export const dynamic = "force-dynamic";
 
 type SummaryRequestBody = {
-  model?: string;
-  provider?: string;
-  tickers?: Array<{ previousCloseAt: string; symbol: string }>;
+  tickers?: unknown[];
 };
 
 export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) {
     return Response.json(
-      { error: "Sign in to analyse gappers." },
+      { error: "Sign in to research gappers." },
       { status: 401 },
     );
   }
@@ -45,95 +31,66 @@ export async function POST(request: Request) {
     );
   }
 
-  const configured = getNewsSummaryLlmConfig();
-  const selection = resolveNewsSummaryModel({
-    requestedModel: body.model ?? configured?.model ?? "gpt-5.5",
-    requestedProvider: body.provider ?? configured?.provider ?? "openai",
-  });
+  if (!tickers.every(isTickerResearchRequest)) {
+    return Response.json(
+      { error: "Ticker research requests require current market context." },
+      { status: 400 },
+    );
+  }
 
+  const configured = getGeminiStockResearchConfig();
   if (!configured) {
     return Response.json(
-      { error: "OpenAI API key is not configured for news summaries." },
+      { error: "Gemini API key is not configured for stock research." },
       { status: 400 },
     );
   }
 
-  if (configured.provider !== selection.provider) {
-    return Response.json(
-      { error: "Selected news summary provider is not configured." },
-      { status: 400 },
-    );
-  }
-
-  const massive = createMassiveMarketDataProvider();
-  if (!massive) {
-    return Response.json(
-      { error: "Massive API key is not configured." },
-      { status: 400 },
-    );
-  }
-
-  const marketauxConfig = getNewsSummaryMarketauxConfig();
-  const webConfig = getNewsSummaryWebSearchConfig();
-  const grokConfig = getNewsSummaryGrokConfig();
-  const marketauxProvider = marketauxConfig.enabled
-    ? createMarketauxNewsSearchProvider({
-        apiKey: marketauxConfig.apiKey,
-        baseUrl: marketauxConfig.baseUrl,
-      })
-    : null;
-  const webProvider = webConfig.enabled
-    ? createOpenAiWebNewsSearchProvider({ apiKey: webConfig.apiKey })
-    : null;
-  const grokProvider = grokConfig.enabled
-    ? createGrokNewsSearchProvider({
-        apiKey: grokConfig.apiKey,
-        baseUrl: grokConfig.baseUrl,
-        model: grokConfig.model,
-      })
-    : null;
+  const requests = tickers.map((ticker) => ({
+    ...ticker,
+    symbol: ticker.symbol.toUpperCase(),
+  }));
+  const provider = createGeminiStockResearchProvider({
+    apiKey: configured.apiKey,
+    model: configured.model,
+  });
 
   try {
-    const requests = await Promise.all(
-      tickers.map(async (ticker) => {
-        const symbol = ticker.symbol.toUpperCase();
-        const massiveNews = await massive.getTickerNews({
-          publishedAfter: ticker.previousCloseAt,
-          ticker: symbol,
-        });
-        const collected = await collectGapperNewsSources({
-          grokProvider,
-          massiveNews,
-          marketauxProvider,
-          previousCloseAt: ticker.previousCloseAt,
-          symbol,
-          webProvider,
-        });
-
-        return {
-          previousCloseAt: ticker.previousCloseAt,
-          sourceLayer: collected.layer,
-          sources: collected.sources,
-          symbol,
-        };
-      }),
-    );
-
-    const results = await batchSummarizeGapperNews({
-      model: selection.model,
-      provider: createOpenAiNewsSummaryProvider({ apiKey: configured.apiKey }),
-      requests,
-    });
-
+    const results = await researchGappersWithGemini({ provider, requests });
     return Response.json({ results });
   } catch (error) {
-    console.error("[api/gappers/news-summaries] analysis failed", error);
+    console.error("[api/gappers/news-summaries] Gemini research failed", error);
 
     return Response.json(
-      { error: `Unable to analyse gappers right now. ${errorMessage(error)}` },
+      { error: `Unable to research gappers right now. ${errorMessage(error)}` },
       { status: 502 },
     );
   }
+}
+
+function isTickerResearchRequest(
+  value: unknown,
+): value is GapperStockResearchRequest {
+  if (!value || typeof value !== "object") return false;
+
+  const ticker = value as Record<string, unknown>;
+
+  return (
+    isFiniteNumber(ticker.activeVolume) &&
+    typeof ticker.companyName === "string" &&
+    ticker.companyName.length > 0 &&
+    isFiniteNumber(ticker.gapPercent) &&
+    isFiniteNumber(ticker.previousClose) &&
+    typeof ticker.previousCloseAt === "string" &&
+    Number.isFinite(new Date(ticker.previousCloseAt).getTime()) &&
+    isFiniteNumber(ticker.price) &&
+    typeof ticker.symbol === "string" &&
+    ticker.symbol.length > 0
+  );
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function errorMessage(error: unknown) {

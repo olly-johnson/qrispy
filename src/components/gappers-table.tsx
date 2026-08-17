@@ -23,7 +23,8 @@ import {
 
 const AUTO_REFRESH_MS = 15 * 60 * 1000;
 const NEWS_SUMMARY_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const NEWS_SUMMARY_MODELS = ["gpt-5.5", "gpt-4o-2024-08-06", "gpt-4o-mini"] as const;
+const NEWS_RESEARCH_MODEL = "gemini-3.6-flash";
+const NEWS_RESEARCH_PROVIDER = "gemini";
 
 export function GappersTable({
   error,
@@ -42,8 +43,6 @@ export function GappersTable({
   const router = useRouter();
   const [filters, setFilters] = useState<GappersFilters>(initialFilters);
   const [isSummarizing, setIsSummarizing] = useState(false);
-  const [newsModel, setNewsModel] = useState<(typeof NEWS_SUMMARY_MODELS)[number]>("gpt-5.5");
-  const [newsProvider, setNewsProvider] = useState("openai");
   const [selectedSymbols, setSelectedSymbols] = useState<Set<string>>(() => new Set());
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [summaryResults, setSummaryResults] = useState<GappersNewsSummaryResult[]>(
@@ -140,8 +139,8 @@ export function GappersTable({
     try {
       const { cachedResults, missingRequests } = getCachedGappersSummaryResults({
         maxAgeMs: NEWS_SUMMARY_CACHE_MAX_AGE_MS,
-        model: newsModel,
-        provider: newsProvider,
+        model: NEWS_RESEARCH_MODEL,
+        provider: NEWS_RESEARCH_PROVIDER,
         requests: tickers,
         storage: window.localStorage,
       });
@@ -151,8 +150,8 @@ export function GappersTable({
       if (missingRequests.length > 0) {
         const response = await fetch("/api/gappers/news-summaries", {
           body: JSON.stringify({
-            model: newsModel,
-            provider: newsProvider,
+            model: NEWS_RESEARCH_MODEL,
+            provider: NEWS_RESEARCH_PROVIDER,
             tickers: missingRequests,
           }),
           headers: { "content-type": "application/json" },
@@ -169,8 +168,8 @@ export function GappersTable({
 
         fetchedResults = payload.results ?? [];
         saveGappersSummaryResults({
-          model: newsModel,
-          provider: newsProvider,
+          model: NEWS_RESEARCH_MODEL,
+          provider: NEWS_RESEARCH_PROVIDER,
           requests: missingRequests,
           results: fetchedResults,
           storage: window.localStorage,
@@ -273,33 +272,13 @@ export function GappersTable({
       </section>
 
       <section className="mt-4 rounded-md border border-white/10 bg-white/[0.04] p-4">
-        <div className="grid gap-3 md:grid-cols-[1fr_1fr_auto_auto]">
-          <label className="grid gap-1 text-xs text-zinc-500">
-            LLM provider
-            <select
-              className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm text-zinc-100 outline-none focus:border-cyan-300/60"
-              onChange={(event) => setNewsProvider(event.target.value)}
-              value={newsProvider}
-            >
-              <option value="openai">OpenAI</option>
-            </select>
-          </label>
-          <label className="grid gap-1 text-xs text-zinc-500">
-            Model
-            <select
-              className="h-10 rounded-md border border-white/10 bg-black/20 px-3 font-mono text-sm text-zinc-100 outline-none focus:border-cyan-300/60"
-              onChange={(event) =>
-                setNewsModel(event.target.value as (typeof NEWS_SUMMARY_MODELS)[number])
-              }
-              value={newsModel}
-            >
-              {NEWS_SUMMARY_MODELS.map((model) => (
-                <option key={model} value={model}>
-                  {model}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="grid gap-3 md:grid-cols-[1fr_auto_auto]">
+          <div className="grid gap-1 text-xs text-zinc-500">
+            Research engine
+            <div className="flex h-10 items-center rounded-md border border-white/10 bg-black/20 px-3 font-mono text-sm text-zinc-100">
+              Gemini 3.6 Flash + Google Search
+            </div>
+          </div>
           <button
             className="inline-flex h-10 items-center justify-center gap-2 self-end rounded-md bg-cyan-300 px-4 text-sm font-semibold text-zinc-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={selectedVisibleRows.length === 0 || isSummarizing}
@@ -307,7 +286,7 @@ export function GappersTable({
             type="button"
           >
             <Sparkles className={`h-4 w-4 ${isSummarizing ? "animate-pulse" : ""}`} />
-            Summarise selected
+            Research selected
           </button>
           <button
             className="inline-flex h-10 items-center justify-center gap-2 self-end rounded-md border border-white/10 bg-white/[0.04] px-4 text-sm font-semibold text-zinc-200 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60"
@@ -344,7 +323,9 @@ export function GappersTable({
                         ? "bg-emerald-300/10 text-emerald-200"
                         : result.status === "no_news"
                           ? "bg-zinc-300/10 text-zinc-300"
-                        : "bg-rose-300/10 text-rose-200"
+                          : result.status === "inconclusive"
+                            ? "bg-amber-300/10 text-amber-200"
+                            : "bg-rose-300/10 text-rose-200"
                     }`}
                   >
                     {summaryStatusLabel(result)}
@@ -355,6 +336,11 @@ export function GappersTable({
                     <p className="text-sm font-medium leading-6 text-zinc-100">
                       {result.headline}
                     </p>
+                    {result.companyName || result.exchange ? (
+                      <p className="text-xs text-zinc-500">
+                        {[result.companyName, result.exchange].filter(Boolean).join(" / ")}
+                      </p>
+                    ) : null}
                     {result.catalysts.length > 0 ? (
                       <div>
                         <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-500">
@@ -373,12 +359,37 @@ export function GappersTable({
                     {hasGappersSummaryEarningsOrGuidance(result) ? (
                       <SummaryEarningsBlock result={result} />
                     ) : null}
+                    {result.notableNews.length > 0 ? (
+                      <div>
+                        <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-500">
+                          Key positives / context
+                        </h3>
+                        <ul className="mt-2 grid gap-1 text-sm leading-6 text-zinc-300">
+                          {result.notableNews.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {result.caution ? (
+                      <p className="text-sm leading-6 text-amber-100">
+                        <span className="font-semibold">Main caution:</span> {result.caution}
+                      </p>
+                    ) : null}
+                    {result.interpretation ? (
+                      <p className="text-sm leading-6 text-zinc-300">
+                        <span className="font-semibold text-zinc-100">Read:</span>{" "}
+                        {result.interpretation}
+                      </p>
+                    ) : null}
                     {result.sources.length > 0 ? (
                       <SummarySources sources={result.sources} />
                     ) : null}
                   </div>
                 ) : result.status === "no_news" ? (
                   <p className="text-sm text-zinc-400">{result.message}</p>
+                ) : result.status === "inconclusive" ? (
+                  <p className="text-sm text-amber-100">{result.message}</p>
                 ) : (
                   <p className="text-sm text-rose-200">{result.error}</p>
                 )}
@@ -550,6 +561,14 @@ function SummaryEarningsBlock({
     <div>
       <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-500">
         Earnings / Guidance
+        {result.earningsPeriod?.fiscalQuarter || result.earningsPeriod?.fiscalYear
+          ? ` — ${[
+              result.earningsPeriod.fiscalQuarter,
+              result.earningsPeriod.fiscalYear,
+            ]
+              .filter(Boolean)
+              .join(" ")}`
+          : ""}
       </h3>
       <ul className="mt-2 grid gap-1 text-sm leading-6 text-zinc-300">
         {rows.map((row) => (
@@ -565,7 +584,11 @@ function summaryStatusLabel(result: GappersNewsSummaryResult) {
     return `${result.sourceLayer} / ${result.confidence}`;
   }
 
-  return result.status === "no_news" ? "no news" : "error";
+  if (result.status === "no_news") {
+    return "no verified news";
+  }
+
+  return result.status === "inconclusive" ? "inconclusive" : "error";
 }
 
 function formatCompact(value: number) {
